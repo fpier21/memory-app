@@ -4,7 +4,7 @@ Va lanciato prima di ogni commit che cambia l'app: così i telefoni vedono l'avv
 import hashlib, pathlib, re
 root = pathlib.Path(__file__).resolve().parent.parent
 files = sorted(p for p in root.rglob('*') if p.is_file()
-               and not any(part in ('.git', 'dev', 'node_modules') for part in p.relative_to(root).parts)
+               and not any(part in ('.git', 'dev', 'node_modules', 'scacchi') for part in p.relative_to(root).parts)
                and p.name != 'sw.js' and p.suffix not in ('.md',))
 h = hashlib.sha256()
 for p in files:

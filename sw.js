@@ -45,6 +45,7 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (url.origin !== location.origin) return; // i modelli li gestisce transformers.js
+  if (url.pathname.includes('/scacchi/')) return; // l'app scacchi ha il suo service worker
 
   if (e.request.method === 'POST' && url.pathname.endsWith('/share-target')) {
     e.respondWith(receiveShare(e.request));
