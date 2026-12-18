@@ -51,9 +51,17 @@ function card(it) {
   return `<a class="card note" href="#/i/${it.id}">
     ${it.pinned ? '<span class="pin" title="Fissata">●</span>' : ''}
     <h3>${esc(it.title)}</h3>
-    <p>${esc(plain(it.body, 220))}</p>
+    <p>${esc(preview(it))}</p>
     ${tags.length ? `<div class="tags">${tags.map(t => `<span>#${esc(t)}</span>`).join('')}</div>` : ''}
   </a>`;
+}
+
+// Anteprima senza ripetere il titolo quando la nota inizia proprio con quello.
+function preview(it) {
+  let p = plain(it.body, 260);
+  const t = (it.title || '').replace(/…$/, '');
+  if (t && p.toLowerCase().startsWith(t.toLowerCase())) p = p.slice(t.length).replace(/^[\s,;:.\-–]+/, '');
+  return p.slice(0, 220);
 }
 
 // Griglia a colonne con caricamento progressivo.
@@ -452,7 +460,7 @@ function viewMore() {
         <li>Crea l'esportazione (formato .zip) e scarica il file quando arriva la mail.</li>
         <li>Scegli qui lo zip: note, liste, etichette e immagini vengono importate.</li>
       </ol>
-      <label class="btn primary">Scegli lo zip di Takeout<input type="file" id="keep" accept=".zip,application/zip,.json" multiple hidden></label>
+      <label class="btn primary">Scegli lo zip di Takeout<input type="file" id="keep" multiple hidden></label>
       <div class="imp-status small"></div>
     </section>
     <section class="panel">
@@ -516,7 +524,7 @@ function viewMore() {
       out.innerHTML = `Fatto: <b>${r.notes}</b> note, <b>${r.photos}</b> foto.` +
         (r.skipped ? ` ${r.skipped} già presenti.` : '') + (r.trashed ? ` ${r.trashed} nel cestino ignorate.` : '') +
         (r.other ? ` ${r.other} allegati non immagine (es. audio) saltati.` : '') + (r.errors ? ` ${r.errors} errori.` : '');
-      if (!r.notes && !r.skipped) out.innerHTML += '<br>Non ho trovato note di Keep in quel file: è lo zip di Takeout?';
+      if (!r.notes && !r.skipped) out.innerHTML += `<br>Non ho trovato note di Keep in “${esc(files.map(f => f.name).join(', '))}”. Serve lo zip di Takeout così com'è (non estratto); se Takeout ti ha dato un file .tgz, rifai l'esportazione scegliendo .zip.`;
     } catch (err) { out.textContent = 'Errore: ' + err.message; }
   };
   $('#files', view).onchange = async (e) => {
@@ -656,6 +664,45 @@ async function handleShared() {
   else { toast(`${created.length} elementi aggiunti`); location.hash = '#/'; }
 }
 
+// ---------- aggiornamenti ----------
+// Quando è pronta una nuova versione compare un avviso; toccando "Aggiorna" la si usa subito.
+function setupUpdates(reg) {
+  let reloading = false;
+  const show = (worker) => {
+    if (!worker || !navigator.serviceWorker.controller || $('#update')) return;
+    const bar = document.createElement('div');
+    bar.id = 'update';
+    bar.innerHTML = '<span>Nuova versione disponibile</span><button>Aggiorna</button>';
+    $('button', bar).addEventListener('click', async () => {
+      $('button', bar).disabled = true;
+      $('button', bar).textContent = 'Aggiorno…';
+      reloading = true;
+      // salva quello che si sta scrivendo prima di ricaricare
+      if (cleanup) { const c = cleanup; cleanup = null; try { await c(); } catch (e) { console.error(e); } }
+      worker.postMessage({ type: 'SKIP_WAITING' });
+      setTimeout(() => location.reload(), 4000); // per sicurezza
+    });
+    document.body.appendChild(bar);
+    requestAnimationFrame(() => bar.classList.add('show'));
+  };
+  const watch = (worker) => {
+    if (!worker) return;
+    // mostra l'avviso solo se la nuova versione resta davvero in attesa
+    const maybe = () => setTimeout(() => { if (reg.waiting === worker) show(worker); }, 800);
+    if (worker.state === 'installed') maybe();
+    else worker.addEventListener('statechange', () => { if (worker.state === 'installed') maybe(); });
+  };
+  watch(reg.waiting);
+  watch(reg.installing);
+  reg.addEventListener('updatefound', () => watch(reg.installing));
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (reloading) location.reload(); });
+  // un'app installata resta aperta a lungo: controlla gli aggiornamenti quando torna in primo piano
+  let last = Date.now();
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && Date.now() - last > 60_000) { last = Date.now(); reg.update().catch(() => {}); }
+  });
+}
+
 async function boot() {
   await store.loadAll();
   search.rebuild();
@@ -667,7 +714,7 @@ async function boot() {
   $('#add').addEventListener('click', addMenu);
   window.addEventListener('hashchange', route);
   if ('serviceWorker' in navigator) {
-    try { await navigator.serviceWorker.register('./sw.js', { type: 'module' }); } catch (e) { console.warn('SW', e); }
+    try { setupUpdates(await navigator.serviceWorker.register('./sw.js', { type: 'module', updateViaCache: 'none' })); } catch (e) { console.warn('SW', e); }
     navigator.serviceWorker.addEventListener('message', (e) => { if (e.data === 'shared') handleShared(); });
   }
   await handleShared();

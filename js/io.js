@@ -13,6 +13,16 @@ export async function persist() {
   return false;
 }
 
+// Su Android il file scelto può arrivare senza estensione o con un tipo generico:
+// riconosciamo lo zip dai primi byte ("PK\x03\x04").
+async function isZip(f) {
+  if (/\.zip$/i.test(f.name || '') || /zip/i.test(f.type || '')) return true;
+  try {
+    const b = new Uint8Array(await f.slice(0, 4).arrayBuffer());
+    return b[0] === 0x50 && b[1] === 0x4b && b[2] === 0x03 && b[3] === 0x04;
+  } catch { return false; }
+}
+
 function mimeOf(name) {
   const e = name.split('.').pop().toLowerCase();
   return { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp', avif: 'image/avif', heic: 'image/heic', heif: 'image/heif' }[e] || 'application/octet-stream';
@@ -24,7 +34,7 @@ export async function importKeep(files, onProgress = () => { }) {
   await persist();
   const entries = []; // {path, getBlob, getText}
   for (const f of files) {
-    if (/\.zip$/i.test(f.name) || f.type === 'application/zip') {
+    if (await isZip(f)) {
       const zip = await JSZip.loadAsync(f);
       zip.forEach((path, e) => {
         if (e.dir) return;
@@ -120,7 +130,7 @@ export async function importFiles(files, onProgress = () => { }) {
   await persist();
   const entries = [];
   for (const f of files) {
-    if (/\.zip$/i.test(f.name)) {
+    if (await isZip(f)) {
       const zip = await JSZip.loadAsync(f);
       zip.forEach((path, e) => {
         if (e.dir || /(^|\/)\.(obsidian|trash)\//.test(path) || /(^|\/)\./.test(base(path))) return;

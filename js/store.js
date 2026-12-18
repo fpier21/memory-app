@@ -108,7 +108,11 @@ export async function createNote({ title, body = '', tags = [], created, updated
 
 function firstLine(body) {
   const l = (body || '').split('\n').map(s => s.replace(/^#+\s*/, '').trim()).find(Boolean);
-  return l ? l.slice(0, 60) : '';
+  if (!l) return '';
+  if (l.length <= 60) return l;
+  const cut = l.slice(0, 60);
+  const sp = cut.lastIndexOf(' ');
+  return (sp > 30 ? cut.slice(0, sp) : cut).replace(/[\s,;:.\-–(]+$/, '') + '…';
 }
 
 export function dateTitle(ts) {

@@ -1,31 +1,50 @@
-// Service worker: funzionamento offline + ricezione di "Condividi → Memoria".
+// Service worker: funzionamento offline, aggiornamenti e ricezione di "Condividi → Memoria".
 import { put } from './js/db.js';
 
-const VERSION = 'v2';
+// VERSION cambia a ogni modifica dell'app (lo aggiorna dev/bump-version.py).
+const VERSION = '9f99f5b5df';
 const SHELL = `memoria-shell-${VERSION}`;
-const VENDOR = `memoria-vendor-${VERSION}`;
+// Le librerie pesanti hanno una cache a parte: cambia solo se cambiano loro.
+const VENDOR = 'memoria-vendor-1';
 const SHELL_FILES = [
   './', './index.html', './manifest.webmanifest', './css/app.css',
   './js/app.js', './js/db.js', './js/store.js', './js/search.js', './js/ai.js', './js/ai-worker.js',
   './js/io.js', './js/render.js', './js/graph.js',
   './vendor/libs.js', './vendor/ai.js',
-  './icons/icon-192.png', './icons/icon-512.png',
+  './icons/icon-192.png', './icons/icon-512.png', './icons/maskable-512.png',
 ];
+// Versioni vecchie, senza l'avviso di aggiornamento: per loro ci si aggiorna da soli.
+const LEGACY = ['memoria-shell-v1', 'memoria-shell-v2'];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(SHELL).then(c => c.addAll(SHELL_FILES)).then(() => self.skipWaiting()));
+  e.waitUntil((async () => {
+    const c = await caches.open(SHELL);
+    // cache: 'reload' = scarica davvero i file nuovi, ignorando la cache HTTP
+    await c.addAll(SHELL_FILES.map(u => new Request(u, { cache: 'reload' })));
+    const keys = await caches.keys();
+    const hadOld = keys.some(k => k.startsWith('memoria-shell-') && k !== SHELL);
+    // Prima installazione, o passaggio da una versione senza avviso: si attiva subito.
+    // Altrimenti aspetta che l'utente tocchi "Aggiorna".
+    if (!hadOld || keys.some(k => LEGACY.includes(k))) await self.skipWaiting();
+  })());
+});
+
+self.addEventListener('message', (e) => {
+  if (e.data && e.data.type === 'SKIP_WAITING') self.skipWaiting();
 });
 
 self.addEventListener('activate', (e) => {
   e.waitUntil((async () => {
-    for (const k of await caches.keys()) if (k.startsWith('memoria-') && k !== SHELL && k !== VENDOR) await caches.delete(k);
+    for (const k of await caches.keys()) {
+      if (k.startsWith('memoria-') && k !== SHELL && k !== VENDOR) await caches.delete(k);
+    }
     await self.clients.claim();
   })());
 });
 
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
-  if (url.origin !== location.origin) return; // modelli ecc.: li gestisce transformers.js
+  if (url.origin !== location.origin) return; // i modelli li gestisce transformers.js
 
   if (e.request.method === 'POST' && url.pathname.endsWith('/share-target')) {
     e.respondWith(receiveShare(e.request));
@@ -33,7 +52,7 @@ self.addEventListener('fetch', (e) => {
   }
   if (e.request.method !== 'GET') return;
 
-  // librerie pesanti (runtime AI, OCR): cache-first
+  // runtime IA e OCR: cache-first, scaricati solo quando servono
   if (url.pathname.includes('/vendor/ort/') || url.pathname.includes('/vendor/tesseract/')) {
     e.respondWith(caches.open(VENDOR).then(async c => {
       const hit = await c.match(e.request);
@@ -45,17 +64,19 @@ self.addEventListener('fetch', (e) => {
     return;
   }
 
-  // app: risponde subito dalla cache e si aggiorna in sottofondo
+  // app: sempre dalla versione installata (coerente e offline); le novità arrivano con un nuovo sw.js
   e.respondWith((async () => {
     const c = await caches.open(SHELL);
-    const req = e.request.mode === 'navigate' ? './index.html' : e.request;
-    const hit = await c.match(req, { ignoreSearch: e.request.mode === 'navigate' });
-    const net = fetch(e.request).then(r => {
-      if (r.ok && r.type === 'basic') c.put(e.request.mode === 'navigate' ? './index.html' : e.request, r.clone());
+    const nav = e.request.mode === 'navigate';
+    const hit = await c.match(nav ? './index.html' : e.request, { ignoreSearch: nav });
+    if (hit) return hit;
+    try {
+      const r = await fetch(e.request);
+      if (r.ok && r.type === 'basic') c.put(e.request, r.clone());
       return r;
-    }).catch(() => null);
-    if (hit) { e.waitUntil(net); return hit; }
-    return (await net) || new Response('Offline', { status: 503 });
+    } catch {
+      return new Response('Offline', { status: 503 });
+    }
   })());
 });
 
