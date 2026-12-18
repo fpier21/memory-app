@@ -158,13 +158,19 @@ function viewSearch(q) {
   let type = null;
   const updHint = () => {
     const s = ai.state;
-    hint.innerHTML = s.ready
-      ? (s.queue ? `<span class="dot busy"></span> Ricerca per significato attiva · sto analizzando ancora ${s.queue} elementi` : `<span class="dot ok"></span> Ricerca per significato attiva`)
-      : s.loading ? `<span class="dot busy"></span> Carico i modelli…`
-        : `<span class="dot"></span> Solo ricerca per parole. <a href="#/altro">Attiva la ricerca per significato</a>`;
+    hint.innerHTML = !s.enabled
+      ? (s.loading ? `<span class="dot busy"></span> Scarico i modelli…` : `<span class="dot"></span> Solo ricerca per parole. <a href="#/altro">Attiva la ricerca per significato</a>`)
+      : !s.queryReady
+        ? (s.error ? `<span class="dot"></span> Ricerca per significato non disponibile: ${esc(s.error)}` : `<span class="dot busy"></span> Preparo la ricerca per significato… intanto cerco per parole`)
+        : (s.queue ? `<span class="dot busy"></span> Ricerca per significato attiva · sto analizzando ancora ${s.queue} elementi` : `<span class="dot ok"></span> Ricerca per significato attiva`);
   };
   updHint();
-  const off = ai.onState(updHint);
+  let wasReady = ai.state.queryReady;
+  const off = ai.onState(() => {
+    updHint();
+    if (ai.state.queryReady && !wasReady) { wasReady = true; run(); }
+  });
+  ai.warmup();
   let token = 0;
   const run = async () => {
     const query = input.value.trim();
@@ -173,7 +179,7 @@ function viewSearch(q) {
     if (!query) { out.innerHTML = '<p class="empty">Scrivi cosa cerchi, anche con parole diverse da quelle nella nota.</p>'; return; }
     const my = ++token;
     out.replaceChildren(resultsGrid(search.search(query, {}, { type })));
-    if (ai.state.ready) {
+    if (ai.state.queryReady) {
       const qv = await ai.queryVectors(query);
       if (my !== token) return;
       out.replaceChildren(resultsGrid(search.search(query, qv, { type })));
@@ -497,17 +503,17 @@ function viewMore() {
     const s = ai.state;
     const prog = Object.values(s.progress);
     const loaded = prog.reduce((a, p) => a + p.loaded, 0), total = prog.reduce((a, p) => a + p.total, 0);
-    if (s.ready) {
-      st.innerHTML = `<p><span class="dot ok"></span> Attiva · ${s.device === 'webgpu' ? 'foto analizzate con la GPU' : 'foto analizzate con il processore'}</p>
+    if (s.enabled) {
+      const dev = s.device ? ` · foto analizzate con ${s.device === 'webgpu' ? 'la GPU' : 'il processore'}` : '';
+      st.innerHTML = `<p><span class="dot ok"></span> Attiva${dev}</p>
         <p class="small muted">${s.queue ? `Analizzo: ancora ${s.queue} elementi. Tieni l'app aperta, ricomincia da dove era rimasta.` : `Tutto analizzato · ${search.vecCount('img')} foto, ${search.vecCount('txt')} testi.`}</p>
+        <p class="small muted">${s.loading ? 'Carico i modelli dalla memoria del telefono…' : `I modelli si caricano solo quando servono: per cercare${s.queue ? ' e per analizzare' : ''}.`}</p>
+        ${s.error ? `<p class="err small">Ultimo errore: ${esc(s.error)}</p>` : ''}
         <button class="btn ghost" id="ai-off">Disattiva</button>`;
       $('#ai-off', st).onclick = () => ai.disable();
     } else if (s.loading) {
       const pct = total ? Math.round(loaded / total * 100) : 0;
-      st.innerHTML = s.enabled
-        ? `<p><span class="dot busy"></span> Carico i modelli dalla memoria del telefono…</p><progress max="100" value="${pct}"></progress>
-        <p class="small muted">Niente download: sono già salvati, li sto solo preparando.</p>`
-        : `<p><span class="dot busy"></span> Scarico e preparo i modelli… ${total ? `${fmtBytes(loaded)} di ${fmtBytes(total)}` : ''}</p><progress max="100" value="${pct}"></progress>
+      st.innerHTML = `<p><span class="dot busy"></span> Scarico e preparo i modelli… ${total ? `${fmtBytes(loaded)} di ${fmtBytes(total)}` : ''}</p><progress max="100" value="${pct}"></progress>
         <p class="small muted">Solo la prima volta. Poi funziona anche offline.</p>`;
     } else {
       st.innerHTML = `${s.error ? `<p class="err">Non è andata: ${esc(s.error)}</p>` : ''}

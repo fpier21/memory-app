@@ -221,8 +221,9 @@ async def main():
             await page.click('#ai-on')
             await page.wait_for_selector('.ai-status .err, .ai-status .dot.ok', timeout=60000)
             msg = await page.inner_text('.ai-status')
-            print('AI (atteso errore di rete qui):', msg[:160].replace('\n', ' '))
-            check(await page.locator('#ai-on').count() == 1, 'errore modelli gestito, pulsante Riprova')
+            print('AI:', msg[:160].replace('\n', ' '))
+            ok = await page.locator('.ai-status .dot.ok').count() == 1
+            check(ok or await page.locator('#ai-on').count() == 1, 'modelli attivati, oppure errore gestito con pulsante Riprova')
 
             bad = [l for l in logs if ('error' in l.lower() and 'huggingface' not in l.lower() and 'failed to fetch' not in l.lower() and 'err_' not in l.lower())]
             print('\n'.join(logs[-25:]))

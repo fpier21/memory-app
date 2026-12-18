@@ -34,40 +34,53 @@ const progress = (model) => (p) => {
   }
 };
 
-let txt = null, sig = null;
+// Tre pezzi caricati separatamente, solo quando servono:
+// - txt: e5, per le note (indicizzazione e ricerca)
+// - sigText: la parte "testo" di SigLIP, per cercare foto con una frase
+// - sigVision: la parte "immagine" di SigLIP, la più pesante; serve solo per analizzare foto nuove
+let txt = null, sigText = null, sigVision = null;
 
-async function loadTxt() {
-  if (txt) return txt;
-  txt = pipeline('feature-extraction', TXT_MODEL, { device: 'wasm', dtype: 'q8', progress_callback: progress('txt') });
-  try { txt = await txt; } catch (e) { txt = null; throw e; }
-  return txt;
+async function once(get, set, load) {
+  if (get()) return get();
+  const p = load();
+  set(p);
+  try { const v = await p; set(v); return v; } catch (e) { set(null); throw e; }
 }
 
-async function loadSig() {
-  if (sig) return sig;
-  sig = (async () => {
-    const opts = { progress_callback: progress('img') };
-    const tokenizer = await AutoTokenizer.from_pretrained(IMG_MODEL, opts);
-    const processor = await AutoProcessor.from_pretrained(IMG_MODEL, opts);
-    const textModel = await SiglipTextModel.from_pretrained(IMG_MODEL, { ...opts, device: 'wasm', dtype: 'q8' });
-    let visionModel = null;
-    const g = await gpuInfo();
-    if (g.ok && g.f16) {
-      try {
-        visionModel = await SiglipVisionModel.from_pretrained(IMG_MODEL, { ...opts, device: 'webgpu', dtype: 'fp16' });
-        visionDevice = 'webgpu';
-      } catch (e) {
-        postMessage({ type: 'log', msg: 'WebGPU non riuscito, uso la CPU: ' + (e?.message || e) });
-      }
+const loadTxt = () => once(() => txt, v => { txt = v; }, () =>
+  pipeline('feature-extraction', TXT_MODEL, { device: 'wasm', dtype: 'q8', progress_callback: progress('txt') }));
+
+const loadSigText = () => once(() => sigText, v => { sigText = v; }, async () => {
+  const opts = { progress_callback: progress('img') };
+  const tokenizer = await AutoTokenizer.from_pretrained(IMG_MODEL, opts);
+  const textModel = await SiglipTextModel.from_pretrained(IMG_MODEL, { ...opts, device: 'wasm', dtype: 'q8' });
+  return { tokenizer, textModel };
+});
+
+const loadSigVision = () => once(() => sigVision, v => { sigVision = v; }, async () => {
+  const opts = { progress_callback: progress('img') };
+  const processor = await AutoProcessor.from_pretrained(IMG_MODEL, opts);
+  let model = null;
+  const g = await gpuInfo();
+  if (g.ok && g.f16) {
+    try {
+      model = await SiglipVisionModel.from_pretrained(IMG_MODEL, { ...opts, device: 'webgpu', dtype: 'fp16' });
+      visionDevice = 'webgpu';
+    } catch (e) {
+      postMessage({ type: 'log', msg: 'WebGPU non riuscito, uso la CPU: ' + (e?.message || e) });
     }
-    if (!visionModel) {
-      visionModel = await SiglipVisionModel.from_pretrained(IMG_MODEL, { ...opts, device: 'wasm', dtype: 'q8' });
-      visionDevice = 'wasm';
-    }
-    return { tokenizer, processor, textModel, visionModel };
-  })();
-  try { sig = await sig; } catch (e) { sig = null; throw e; }
-  return sig;
+  }
+  if (!model) {
+    model = await SiglipVisionModel.from_pretrained(IMG_MODEL, { ...opts, device: 'wasm', dtype: 'q8' });
+    visionDevice = 'wasm';
+  }
+  return { processor, model };
+});
+
+async function unloadVision() {
+  const v = sigVision;
+  sigVision = null;
+  try { await (await v)?.model?.dispose?.(); } catch { /* già liberato */ }
 }
 
 function l2(arr) {
@@ -86,7 +99,7 @@ async function embedTxt(text, kind) {
 }
 
 async function embedSigText(text) {
-  const { tokenizer, textModel } = await loadSig();
+  const { tokenizer, textModel } = await loadSigText();
   // SigLIP 2 è addestrato su testo minuscolo, lunghezza fissa 64 token
   const inputs = tokenizer([text.toLowerCase()], { padding: 'max_length', max_length: 64, truncation: true });
   const { pooler_output } = await textModel(inputs);
@@ -94,20 +107,21 @@ async function embedSigText(text) {
 }
 
 async function embedImage(blob) {
-  const s = await loadSig();
+  const s = await loadSigVision();
   const image = await RawImage.fromBlob(blob);
   const inputs = await s.processor(image);
   try {
-    const { pooler_output } = await s.visionModel(inputs);
+    const { pooler_output } = await s.model(inputs);
     return l2(pooler_output.data);
   } catch (e) {
     if (visionDevice !== 'webgpu') throw e;
     // la GPU non regge: si passa alla CPU una volta per tutte
     postMessage({ type: 'log', msg: 'Errore WebGPU, passo alla CPU: ' + (e?.message || e) });
-    s.visionModel = await SiglipVisionModel.from_pretrained(IMG_MODEL, { device: 'wasm', dtype: 'q8', progress_callback: progress('img') });
+    try { await s.model.dispose?.(); } catch { }
+    s.model = await SiglipVisionModel.from_pretrained(IMG_MODEL, { device: 'wasm', dtype: 'q8', progress_callback: progress('img') });
     visionDevice = 'wasm';
     postMessage({ type: 'device', device: visionDevice });
-    const { pooler_output } = await s.visionModel(inputs);
+    const { pooler_output } = await s.model(inputs);
     return l2(pooler_output.data);
   }
 }
@@ -117,12 +131,14 @@ onmessage = async (ev) => {
   try {
     let result;
     switch (cmd) {
-      case 'init': {
+      case 'load': {
         if (ev.data.txt) await loadTxt();
-        if (ev.data.img) await loadSig();
+        if (ev.data.sigText) await loadSigText();
+        if (ev.data.sigVision) await loadSigVision();
         result = { device: visionDevice };
         break;
       }
+      case 'unloadVision': await unloadVision(); result = true; break;
       case 'txt': result = await embedTxt(ev.data.text, ev.data.kind); break;
       case 'img': result = await embedImage(ev.data.blob); break;
       case 'query': {

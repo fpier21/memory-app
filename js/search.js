@@ -5,14 +5,32 @@ import { items, allTags } from './store.js';
 
 const norm = s => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
+// Parole troppo comuni per dire qualcosa (italiano, inglese): non si indicizzano né si cercano.
+const STOP = new Set(('a ad al allo alla ai agli alle anche c che chi ci col come con contro cui d da dal dallo dalla dai dagli dalle '
+  + 'degli dei del dell della delle dello di dov dove e ed era essere fra gli ha hanno ho i il in io la le lei li lo loro lui ma me mi '
+  + 'ne negli nei nel nell nella nelle nello noi non nostra nostro o per perche più piu poi qua quale quando quella quelle quelli quello '
+  + 'questa queste questi questo se sei si sia sono su sua sue sugli sui sul sull sulla sulle sullo suo suoi ti tra tu tua tuo tutti '
+  + 'tutto un una uno vi voi è e\' l the of and to in is it for on with as at by an be this that are was or from').split(/\s+/));
+
+// Ricerca "quasi esatta": il prefisso aiuta mentre si scrive ("zucchin" → zucchine),
+// un errore di battitura è tollerato solo nelle parole lunghe: con le parole corte
+// ("gatto" → "fatto", "tatto") porterebbe risultati a caso.
+const SEARCH = {
+  boost: { title: 3, tags: 2 },
+  prefix: term => term.length >= 3,
+  fuzzy: term => (term.length >= 7 ? 1 : false),
+  weights: { fuzzy: 0.3, prefix: 0.5 },
+  combineWith: 'AND',
+};
+
 let ms = null;
 function newIndex() {
   return new MiniSearch({
     idField: 'id',
     fields: ['title', 'body', 'tags', 'ocr'],
     storeFields: [],
-    processTerm: t => { const x = norm(t); return x.length > 1 ? x : null; },
-    searchOptions: { boost: { title: 3, tags: 2 }, prefix: true, fuzzy: 0.2, combineWith: 'AND' },
+    processTerm: t => { const x = norm(t).replace(/^[\p{P}]+|[\p{P}]+$/gu, ''); return x.length > 1 && !STOP.has(x) ? x : null; },
+    searchOptions: SEARCH,
     // la pulizia automatica in sottofondo va in errore se l'indice cambia mentre lavora:
     // la si sostituisce con una ricostruzione completa ogni tanto (vedi upsert)
     autoVacuum: false,
@@ -87,22 +105,24 @@ function rank(kind, q, k = 40, exclude = null) {
 
 // Tiene solo i risultati che spiccano davvero.
 // I modelli danno sempre un punteggio a tutto: anche il "meno peggio" di cose scollegate
-// arriverebbe in cima. Quindi un risultato deve superare una soglia assoluta e, quando
-// ci sono abbastanza elementi, distinguersi dalla media (z-score).
-function gate(all, { abs, z, rel, max = 30 }) {
+// arriverebbe in cima. Un risultato deve quindi distinguersi dalla media degli altri
+// (z-score) e superare una soglia minima; con pochi elementi, dove la media non dice
+// molto, vale una soglia assoluta più alta.
+function gate(all, { z, minAbs, smallAbs, rel, max = 30 }) {
   if (!all.length) return [];
   const n = all.length;
   const mean = all.reduce((a, [, s]) => a + s, 0) / n;
   const std = Math.sqrt(all.reduce((a, [, s]) => a + (s - mean) ** 2, 0) / n) || 1e-6;
   const best = all[0][1];
-  return all.filter(([, s]) => s >= abs && s >= best - rel && (n < 20 || (s - mean) / std >= z)).slice(0, max);
+  return all.filter(([, s]) => s >= best - rel && (n < 20 ? s >= smallAbs : (s >= minAbs && (s - mean) / std >= z))).slice(0, max);
 }
 
-// Soglie: multilingual-e5 dà ~0.75–0.82 anche a testi scollegati, ~0.84+ a quelli pertinenti;
-// SigLIP 2 dà ~0–0.06 a immagini scollegate, ~0.10+ a quelle che corrispondono alla frase.
+// Soglie misurate con i modelli veri (dicembre 2026) su 249 note reali e 29 foto di prova:
+// - multilingual-e5: i testi pertinenti stanno a z ≥ 3.1, quelli scollegati arrivano fino a z ≈ 2.9
+// - SigLIP 2: le foto giuste stanno a z 2.4–4, quelle sbagliate in genere sotto 2.3
 export const GATES = {
-  txt: { abs: 0.83, z: 2.2, rel: 0.035 },
-  img: { abs: 0.075, z: 2.0, rel: 0.045 },
+  txt: { z: 3.0, minAbs: 0.80, smallAbs: 0.85, rel: 0.05 },
+  img: { z: 2.4, minAbs: 0.075, smallAbs: 0.09, rel: 0.03 },
 };
 
 // Restituisce [{item, score, why:Set}] ordinati.
@@ -114,7 +134,13 @@ export function search(query, qv = {}, { type = null } = {}) {
 
   if (!ms) rebuild();
   let ft = ms.search(query);
-  if (ft.length === 0 && /\s/.test(query.trim())) ft = ms.search(query, { combineWith: 'OR' });
+  if (ft.length === 0 && /\s/.test(query.trim())) {
+    // nessun elemento con tutte le parole: si accettano quelli con le parole più importanti,
+    // ma solo se il punteggio è vicino al migliore
+    ft = ms.search(query, { combineWith: 'OR' });
+    const top = ft[0]?.score || 0;
+    ft = ft.filter(r => r.score >= top * 0.6);
+  }
   // le corrispondenze esatte contano di più
   lists.push({ w: 1.3, ids: ft.slice(0, 60).map(r => r.id) });
   ft.slice(0, 60).forEach(r => mark(r.id, 'parole'));
@@ -160,7 +186,7 @@ export function similar(item, k = 8) {
     if (!e) return;
     // anche qui solo ciò che è davvero vicino
     const all = rank(kind, e.v, 0, item.id);
-    const g = kind === 'txt' ? { abs: 0.86, z: 2.0, rel: 0.06, max: 12 } : { abs: 0.6, z: 2.0, rel: 0.15, max: 12 };
+    const g = kind === 'txt' ? { z: 3.0, minAbs: 0.80, smallAbs: 0.88, rel: 0.08, max: 12 } : { z: 2.5, minAbs: 0.5, smallAbs: 0.75, rel: 0.2, max: 12 };
     gate(all, g).forEach(([id], i) => score.set(id, (score.get(id) || 0) + w / (10 + i)));
   };
   add('img', 1); add('txt', 1);

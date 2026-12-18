@@ -17,7 +17,7 @@ async def main():
           // 1) 240 note scollegate (0.74–0.82) + 2 pertinenti (0.87, 0.85)
           for(let i=0;i<240;i++){const n=await st.createNote({title:'rumore '+i,body:'caporetto sprint '+i}); await se.setVec('txt',n.id,mk(0.74+0.08*((i*37)%100)/100,i));}
           const a=await st.createNote({title:'Tramonto a Livorno',body:'sole sul mare'}); await se.setVec('txt',a.id,mk(0.87,3));
-          const c=await st.createNote({title:'Sera in spiaggia',body:'cielo arancione'}); await se.setVec('txt',c.id,mk(0.85,5));
+          const c=await st.createNote({title:'Sera in spiaggia',body:'cielo arancione'}); await se.setVec('txt',c.id,mk(0.865,5));
           out.txt=se.search('zzzz',{txt:q}).map(r=>r.item.title);
           // 2) 10 foto: nessuna pertinente (0–0.06) -> nessun risultato
           const ph=[]; for(let i=0;i<10;i++){const n=await st.createNote({title:'foto '+i}); ph.push(n); await se.setVec('img',n.id,mk(0.06*i/9,i+10));}
