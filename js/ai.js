@@ -130,6 +130,12 @@ setInterval(() => {
 // bloccato a lungo, altra app) si libera la memoria. Una pausa breve non costa nulla.
 let hiddenT = null;
 let paused = false;
+// Durante un import grande si ferma tutto il resto (analisi e OCR): si riprende alla fine.
+let busy = false;
+export function setBusy(on) {
+  busy = on;
+  if (!on) { if (state.enabled) kick(); kickOcr(); }
+}
 const HIDDEN_RELEASE_MS = 45_000;
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') {
@@ -195,14 +201,14 @@ function todo() {
 
 let running = false;
 export function kick() {
-  if (!state.enabled || running || paused) return;
+  if (!state.enabled || running || paused || busy) return;
   running = true;
   (async () => {
     try {
       for (;;) {
         const list = todo();
         state.queue = list.length; emit();
-        if (!list.length || !state.enabled || paused) break;
+        if (!list.length || !state.enabled || paused || busy) break;
         const [kind, it] = list[0];
         try {
           if (kind === 'img') {
@@ -258,7 +264,7 @@ async function getOcr() {
 }
 
 export function kickOcr() {
-  if (!state.ocr.enabled || state.ocr.running || paused) return;
+  if (!state.ocr.enabled || state.ocr.running || paused || busy) return;
   state.ocr.running = true;
   let didWork = false;
   (async () => {
@@ -269,7 +275,7 @@ export function kickOcr() {
           .sort((a, b) => (b.created || 0) - (a.created || 0));
         state.ocr.queue = list.length; emit();
         if (!list.length) break;
-        if (paused) break;
+        if (paused || busy) break;
         const it = list[0];
         didWork = true;
         const gen = ocrGen;

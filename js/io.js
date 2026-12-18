@@ -270,17 +270,27 @@ export async function importFiles(files, onProgress = () => { }) {
   return res;
 }
 
-// Contenuti arrivati con "Condividi" da altre app.
-export async function importShared(entry) {
-  const created = [];
-  for (const f of entry.files || []) {
-    if ((f.type || '').startsWith('image/') || IMG_EXT.test(f.name || '')) {
-      const { item } = await addPhoto(f, { source: 'share' });
-      created.push(item);
-    } else if (/\.(md|txt)$/i.test(f.name || '') || (f.type || '').startsWith('text/')) {
-      const body = await f.text();
-      created.push(await createNote({ title: (f.name || '').replace(/\.[^.]+$/, ''), body, source: 'share' }));
+// Contenuti arrivati con "Condividi" da altre app. Ogni file è gestito a sé:
+// se uno non va, gli altri vengono importati comunque.
+export async function importShared(entry, onProgress = () => { }) {
+  const created = [], errors = [];
+  let dup = 0;
+  const files = entry.files || [];
+  for (const [i, f] of files.entries()) {
+    onProgress(i + 1, files.length);
+    try {
+      if ((f.type || '').startsWith('image/') || IMG_EXT.test(f.name || '')) {
+        const { item, duplicate } = await addPhoto(f, { source: 'share' });
+        duplicate ? dup++ : created.push(item);
+      } else if (/\.(md|txt)$/i.test(f.name || '') || (f.type || '').startsWith('text/')) {
+        const body = await f.text();
+        created.push(await createNote({ title: (f.name || '').replace(/\.[^.]+$/, ''), body, source: 'share' }));
+      }
+    } catch (e) {
+      console.error('import condiviso', f.name, e);
+      errors.push(`${f.name || 'file'}: ${e.message || e}`);
     }
+    await new Promise(r => setTimeout(r, 0));
   }
   const text = [entry.text, entry.url && !(entry.text || '').includes(entry.url) ? entry.url : ''].filter(Boolean).join('\n\n').trim();
   if (text) {
@@ -290,7 +300,7 @@ export async function importShared(entry) {
       created.push(await createNote({ title: entry.title || '', body: text, source: 'share' }));
     }
   }
-  return created;
+  return { created, errors, dup };
 }
 
 // ---------------- Export ----------------

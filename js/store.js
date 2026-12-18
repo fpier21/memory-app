@@ -143,20 +143,41 @@ const fit = (width, height, max) => {
   return [Math.max(1, Math.round(width * k)), Math.max(1, Math.round(height * k))];
 };
 
-// Miniatura robusta: le foto da 50–200 MP dei telefoni possono far fallire la decodifica intera,
-// quindi si prova in più modi, dal più veloce al più parsimonioso di memoria.
-export async function makeThumb(blob, max = 512) {
-  const errors = [];
-  // 1) decodifica normale
+// Dimensioni di un JPEG lette dall'intestazione, senza decodificare l'immagine.
+export function jpegSize(buf) {
   try {
-    const bmp = await createImageBitmap(blob);
-    const { width, height } = bmp;
-    const [w, h] = fit(width, height, max);
-    const thumb = await drawToJpeg(bmp, w, h);
-    bmp.close?.();
-    return { thumb, width, height };
-  } catch (e) { errors.push('bitmap: ' + (e?.message || e)); }
-  // 2) tramite <img>, che Chrome sa decodificare anche in versione ridotta
+    const v = new DataView(buf);
+    if (v.getUint16(0) !== 0xFFD8) return null;
+    let o = 2;
+    while (o + 9 < v.byteLength) {
+      if (v.getUint8(o) !== 0xFF) { o++; continue; }
+      const m = v.getUint8(o + 1);
+      if (m >= 0xC0 && m <= 0xCF && m !== 0xC4 && m !== 0xC8 && m !== 0xCC) {
+        return { height: v.getUint16(o + 5), width: v.getUint16(o + 7) };
+      }
+      o += 2 + v.getUint16(o + 2);
+    }
+  } catch { /* non è un JPEG valido */ }
+  return null;
+}
+
+// Miniatura che non esaurisce la memoria: le foto dei telefoni arrivano a 50–200 MP
+// (una decodifica completa occupa centinaia di MB). Quando si conoscono le dimensioni si
+// chiede al browser di decodificare direttamente in piccolo; la decodifica completa è l'ultima risorsa.
+// dims = { width, height } già orientate (opzionale).
+export async function makeThumb(blob, max = 512, dims = null) {
+  const errors = [];
+  // 1) decodifica già ridotta, con le proporzioni giuste
+  if (dims?.width && dims?.height) {
+    try {
+      const [w, h] = fit(dims.width, dims.height, max);
+      const bmp = await createImageBitmap(blob, { resizeWidth: w, resizeHeight: h, resizeQuality: 'medium' });
+      const thumb = await drawToJpeg(bmp, bmp.width, bmp.height);
+      bmp.close?.();
+      return { thumb, width: dims.width, height: dims.height };
+    } catch (e) { errors.push('ridotta: ' + (e?.message || e)); }
+  }
+  // 2) tramite <img>: Chrome decodifica alla dimensione che serve per disegnare
   if (typeof Image !== 'undefined') {
     const url = URL.createObjectURL(blob);
     try {
@@ -167,19 +188,21 @@ export async function makeThumb(blob, max = 512) {
       const width = img.naturalWidth, height = img.naturalHeight;
       const [w, h] = fit(width, height, max);
       const thumb = await drawToJpeg(img, w, h);
+      img.src = '';
       return { thumb, width, height };
     } catch (e) { errors.push('img: ' + (e?.message || e)); }
     finally { URL.revokeObjectURL(url); }
   }
-  // 3) decodifica già ridotta (dimensioni originali ignote)
+  // 3) decodifica completa
   try {
-    const bmp = await createImageBitmap(blob, { resizeWidth: max, resizeQuality: 'medium' });
-    const thumb = await drawToJpeg(bmp, bmp.width, bmp.height);
+    const bmp = await createImageBitmap(blob);
+    const { width, height } = bmp;
+    const [w, h] = fit(width, height, max);
+    const thumb = await drawToJpeg(bmp, w, h);
     bmp.close?.();
-    return { thumb, width: null, height: null };
-  } catch (e) { errors.push('ridotta: ' + (e?.message || e)); }
-  const err = new Error(errors.join(' | '));
-  throw err;
+    return { thumb, width, height };
+  } catch (e) { errors.push('bitmap: ' + (e?.message || e)); }
+  throw new Error(errors.join(' | '));
 }
 
 // Nomi senza significato (es. "1000154102", "IMG_20250814_194210"): meglio un titolo con la data.
@@ -213,8 +236,13 @@ export async function addPhoto(file, { title, created, body = '', tags = [], sou
 
   // si lavora sui byte già letti: rileggere il file del selettore Android a volte fallisce
   const original = new Blob([buf], { type: file.type || 'image/jpeg' });
+  let dims = jpegSize(buf);
+  if (dims && [5, 6, 7, 8].includes(meta.Orientation)) dims = { width: dims.height, height: dims.width };
   let thumb = null, width = null, height = null, thumbError = null;
-  try { ({ thumb, width, height } = await makeThumb(original)); } catch (e) { thumbError = String(e.message || e).slice(0, 300); }
+  try { ({ thumb, width, height } = await makeThumb(original, 512, dims)); } catch (e) { thumbError = String(e.message || e).slice(0, 300); }
+  // un file che nessun metodo riesce a leggere non è una foto utilizzabile (tranne HEIC: è una
+  // foto vera che Chrome non sa mostrare, la si conserva per l'export)
+  if (thumbError && !/hei[cf]/i.test(file.type || fname)) throw new Error('immagine illeggibile o danneggiata');
 
   const id = uid();
   const blobKey = 'o_' + id, thumbKey = thumb ? 't_' + id : null;

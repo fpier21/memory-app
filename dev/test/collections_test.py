@@ -31,7 +31,7 @@ async def main():
         check(True, 'import multiplo → raccolta "quadri" con 4 foto')
         # dettaglio: aggiungi/togli tag
         await page.click('.card.photo >> nth=0'); await page.wait_for_selector('.tagrow')
-        check('#quadri' in await page.inner_text('.tagrow'), 'la scheda mostra il tag')
+        check('quadri' in await page.inner_text('.tagrow'), 'la scheda mostra il tag')
         await page.click('.tadd'); await page.fill('.sheet .tagq', 'viaggio parigi'); await page.click('.sheet .taglist button >> nth=0')
         await page.wait_for_function("document.querySelector('.tagrow').innerText.includes('viaggio-parigi')", timeout=5000)
         check(True, 'aggiunto tag dalla scheda (nome normalizzato)')
@@ -99,7 +99,8 @@ async def main():
         await page.wait_for_timeout(900)
         t = await page.evaluate(JS_TAGS)
         moved = [k for k, v in t.items() if k.startswith('pend') and 'viola' in v]
-        check(len(moved) == 1 and 'in-attesa' not in t[moved[0]] and sum('in-attesa' in v for v in t.values()) == 1, f'dare una raccolta toglie da "In attesa": {t}')
+        pend = await page.evaluate("(async()=>{const t=await import('./js/tags.js');return t.withTag('in-attesa').map(i=>i.name)})()")
+        check(len(moved) == 1 and len(pend) == 1 and moved[0] not in pend, f'dare una raccolta toglie da "In attesa": {t} / in attesa: {pend}')
         # condivisione di più foto dalla galleria
         await page.evaluate("""(async()=>{const fd=new FormData();
           for (const n of ['a','b','c']) { const c=document.createElement('canvas'); c.width=50+n.charCodeAt(0); c.height=40; const x=c.getContext('2d'); x.fillStyle='#'+(n.charCodeAt(0)*99999).toString(16).slice(0,6); x.fillRect(0,0,c.width,40);
@@ -110,6 +111,44 @@ async def main():
         await page.fill('.sheet .tagq', 'condivise'); await page.keyboard.press('Enter'); await page.keyboard.press('Enter')
         await page.wait_for_function("location.hash==='#/tag/condivise'", timeout=10000)
         check(await page.locator('.card.photo').count() == 3, 'album condiviso dalla galleria → raccolta')
+        # sotto-raccolte: piante › kalanchoe
+        for i in range(3): Image.new('RGB', (320 + i, 220), (20, 120 + i * 40, 30)).save(f'/tmp/pl{i}.jpg')
+        async with page.expect_file_chooser() as fc:
+            await page.click('#add'); await page.click('.sheet button[data-v=gallery]')
+        await (await fc.value).set_files([f'/tmp/pl{i}.jpg' for i in range(3)])
+        await page.wait_for_selector('.sheet .tagq', timeout=20000)
+        await page.fill('.sheet .tagq', 'piante'); await page.keyboard.press('Enter'); await page.keyboard.press('Enter')
+        await page.wait_for_function("location.hash==='#/tag/piante'", timeout=10000)
+        await page.click('.viewbar [data-a=menu]'); await page.click('.sheet [data-v=newsub]')
+        await page.fill('.sheet .askq', 'Kalanchoe'); await page.keyboard.press('Enter')
+        await page.wait_for_selector('#selbar [data-a=tagnew]', timeout=5000)
+        await page.click('.card.photo >> nth=0'); await page.click('.card.photo >> nth=1')
+        await page.click('#selbar [data-a=tagnew]')
+        await page.wait_for_function("location.hash==='#/tag/piante%2Fkalanchoe' || location.hash==='#/tag/piante/kalanchoe'", timeout=5000)
+        await page.wait_for_timeout(400)
+        nc = await page.locator('.card.photo').count(); sub = await page.inner_text('#subtitle')
+        check(nc == 2 and 'in piante' in sub, f'sotto-raccolta kalanchoe con 2 foto, dentro piante ({nc}, {sub!r})')
+        await page.goto('http://localhost:8798/#/tag/piante'); await page.wait_for_selector('.subalbums')
+        check(await page.locator('.card.photo').count() == 3 and 'kalanchoe' in await page.inner_text('.subalbums'), 'piante mostra la sotto-raccolta e tutte le sue foto')
+        await page.screenshot(path=f'{OUT}/piante.png')
+        await page.goto('http://localhost:8798/#/raccolte'); await page.wait_for_selector('.albums')
+        top = await page.inner_text('.albums')
+        check('piante' in top and 'kalanchoe' not in top.split('sotto')[0].lower().replace('1 sotto-raccolta',''), 'in Raccolte solo il livello principale')
+        # ricerca tra le raccolte
+        await page.fill('.searchbar input', 'natura'); await page.wait_for_timeout(300)
+        found = await page.inner_text('.coll-results')
+        check('piante' in found and 'kalanchoe' in found.lower(), f'cercare "natura" trova piante e kalanchoe: {found[:120]!r}')
+        await page.screenshot(path=f'{OUT}/cerca-raccolte.png')
+        await page.fill('.searchbar input', 'kalan'); await page.wait_for_timeout(300)
+        check('piante › kalanchoe' in await page.inner_text('.coll-results'), 'cercare per prefisso trova la sotto-raccolta')
+        await page.goto('http://localhost:8798/#/cerca'); await page.fill('.searchbar input', 'natura'); await page.wait_for_timeout(700)
+        check('piante' in await page.inner_text('.collbox'), 'la ricerca generale mostra anche le raccolte')
+        # eliminare piante toglie anche kalanchoe
+        await page.goto('http://localhost:8798/#/tag/piante'); await page.wait_for_selector('.viewbar [data-a=menu]')
+        await page.click('.viewbar [data-a=menu]'); await page.click('.sheet [data-v=drop]')
+        await page.wait_for_function("location.hash==='#/raccolte'", timeout=5000)
+        t = await page.evaluate(JS_TAGS)
+        check(all(not v for k, v in t.items() if k.startswith('pl')), f'eliminata piante con le sotto-raccolte: {t}')
         await b.close()
     srv.terminate()
     print('FALLITI:', errors or 'nessuno')

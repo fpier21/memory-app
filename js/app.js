@@ -82,7 +82,7 @@ function selBar() {
     <button class="x" data-a="cancel" aria-label="Annulla">✕</button>
     <span class="n">${n ? (n === 1 ? '1 selezionata' : `${n} selezionate`) : 'Tocca per selezionare'}</span>
     <button data-a="all">Tutte</button>
-    ${sel.ctx?.newTag ? `<button data-a="tagnew" class="primary" ${n ? '' : 'disabled'}>＋ In #${esc(sel.ctx.newTag)}</button>` : `<button data-a="tag" ${n ? '' : 'disabled'}>＋ Raccolta</button>`}
+    ${sel.ctx?.newTag ? `<button data-a="tagnew" class="primary" ${n ? '' : 'disabled'}>＋ In ${esc(tags.tagName(sel.ctx.newTag))}</button>` : `<button data-a="tag" ${n ? '' : 'disabled'}>＋ Raccolta</button>`}
     ${sel.ctx?.tag ? `<button data-a="untag" ${n ? '' : 'disabled'}>Togli</button>` : ''}
     <button data-a="del" class="danger" ${n ? '' : 'disabled'}>Elimina</button>`;
   bar.onclick = async (e) => {
@@ -98,7 +98,7 @@ function selBar() {
       const t = await pickTag({ title: `Aggiungi ${chosen.length === 1 ? '1 elemento' : `${chosen.length} elementi`} a una raccolta` });
       if (!t) return;
       const k = await tags.addTag(chosen, t);
-      toast(`${k ? k : 'Nessun'} element${k === 1 ? 'o aggiunto' : 'i aggiunti'} a #${tags.normTag(t)}`);
+      toast(`${k ? k : 'Nessun'} element${k === 1 ? 'o aggiunto' : 'i aggiunti'} a ${tags.tagLabel(tags.normTag(t))}`);
       endSelect();
     }
     if (a === 'tagnew') {
@@ -110,7 +110,7 @@ function selBar() {
     }
     if (a === 'untag') {
       const k = await tags.removeTag(chosen, sel.ctx.tag);
-      toast(`${k} tolt${k === 1 ? 'o' : 'i'} da #${sel.ctx.tag}`);
+      toast(`${k} tolt${k === 1 ? 'o' : 'i'} da ${tags.tagLabel(sel.ctx.tag)}`);
       endSelect();
     }
     if (a === 'del') {
@@ -178,7 +178,7 @@ function endSelect() {
 function pickTag({ title = 'Scegli una raccolta', exclude = [] } = {}) {
   return sheet(`
     <h3>${esc(title)}</h3>
-    <input type="text" class="tagq" placeholder="Nome della raccolta (es. quadri, viaggio-parigi)" autocomplete="off" autocapitalize="none" enterkeyhint="done">
+    <input type="text" class="tagq" placeholder="Nome (es. piante, oppure piante/kalanchoe)" autocomplete="off" autocapitalize="none" enterkeyhint="done">
     <div class="taglist"></div>`,
     (el) => {
       const q = $('.tagq', el), list = $('.taglist', el);
@@ -187,7 +187,7 @@ function pickTag({ title = 'Scegli una raccolta', exclude = [] } = {}) {
         const sug = tags.suggestTags(q.value, exclude).slice(0, 30);
         list.innerHTML =
           (v && !sug.some(x => x.tag === v) ? `<button class="primary" data-v="${esc(v)}">＋ Crea “${esc(v)}”</button>` : '') +
-          sug.map(x => `<button data-v="${esc(x.tag)}"><span>#${esc(x.tag)}</span><small>${x.count}</small></button>`).join('') +
+          sug.map(x => `<button data-v="${esc(x.tag)}"><span>${esc(tags.tagLabel(x.tag))}</span><small>${x.count}</small></button>`).join('') +
           (!v && !sug.length ? '<p class="muted small">Scrivi il nome della prima raccolta.</p>' : '');
       };
       q.addEventListener('input', paint);
@@ -206,24 +206,24 @@ function pickTags({ title, subtitle = '' } = {}) {
     <h3>${esc(title)}</h3>
     ${subtitle ? `<p class="small muted">${esc(subtitle)}</p>` : ''}
     <div class="chosen"></div>
-    <input type="text" class="tagq" placeholder="Raccolta: scrivi o scegli (es. quadri)" autocomplete="off" autocapitalize="none" enterkeyhint="done">
+    <input type="text" class="tagq" placeholder="Raccolta: scrivi o scegli (es. piante/kalanchoe)" autocomplete="off" autocapitalize="none" enterkeyhint="done">
     <div class="taglist"></div>
     <button class="primary" data-v="__done" disabled>Salva nelle raccolte</button>
     <button data-v="__pending">Lascia in attesa</button>`,
     (el) => {
       const q = $('.tagq', el), list = $('.taglist', el), box = $('.chosen', el), done = $('[data-v=__done]', el);
       const sync = () => {
-        box.innerHTML = [...chosen].map(t => `<span class="tchip"><a>#${esc(t)}</a><button data-un="${esc(t)}">×</button></span>`).join('');
+        box.innerHTML = [...chosen].map(t => `<span class="tchip"><a>${esc(tags.tagLabel(t))}</a><button data-un="${esc(t)}">×</button></span>`).join('');
         done.disabled = !chosen.size;
         done.dataset.v = chosen.size ? '__done:' + [...chosen].join('|') : '__done';
-        done.textContent = chosen.size ? `Salva in ${[...chosen].map(t => '#' + t).join(', ')}` : 'Salva nelle raccolte';
+        done.textContent = chosen.size ? `Salva in ${[...chosen].map(t => tags.tagLabel(t)).join(', ')}` : 'Salva nelle raccolte';
       };
       const paint = () => {
         const v = tags.normTag(q.value);
         const sug = tags.suggestTags(q.value, [...chosen, tags.PENDING]).slice(0, 20);
         list.innerHTML =
           (v && v !== tags.PENDING && !sug.some(x => x.tag === v) && !chosen.has(v) ? `<button class="add" data-add="${esc(v)}">＋ Nuova raccolta “${esc(v)}”</button>` : '') +
-          sug.map(x => `<button class="add" data-add="${esc(x.tag)}"><span>#${esc(x.tag)}</span><small>${x.count}</small></button>`).join('');
+          sug.map(x => `<button class="add" data-add="${esc(x.tag)}"><span>${esc(tags.tagLabel(x.tag))}</span><small>${x.count}</small></button>`).join('');
       };
       el.addEventListener('click', (e) => {
         const a = e.target.closest('[data-add]'), u = e.target.closest('[data-un]');
@@ -243,19 +243,18 @@ function pickTags({ title, subtitle = '' } = {}) {
 }
 
 // Dopo un import: si chiede la raccolta; se non la si dà, le foto vanno "In attesa".
-async function fileNewPhotos(newOnes) {
+async function fileNewPhotos(newOnes, note = '') {
   if (!newOnes.length) return null;
   const n = newOnes.length;
   const chosen = await pickTags({
     title: n === 1 ? 'In quale raccolta la metto?' : `In quale raccolta metto queste ${n} foto?`,
-    subtitle: 'Puoi sceglierne più di una. Se salti, restano in "In attesa" finché non le sistemi.',
+    subtitle: (note ? note + ' ' : '') + 'Puoi sceglierne più di una. Se salti, restano in "In attesa" finché non le sistemi.',
   });
   if (chosen.length) {
     for (const t of chosen) await tags.addTag(newOnes, t);
-    toast(`${n === 1 ? 'Foto salvata' : `${n} foto salvate`} in ${chosen.map(t => '#' + t).join(', ')}`);
+    toast(`${n === 1 ? 'Foto salvata' : `${n} foto salvate`} in ${chosen.map(t => tags.tagLabel(t)).join(', ')}`);
     return chosen[0];
   }
-  await tags.addTag(newOnes, tags.PENDING);
   toast(`${n === 1 ? 'Foto messa' : `${n} foto messe`} in attesa di una raccolta`);
   return tags.PENDING;
 }
@@ -277,8 +276,9 @@ function askText(title, value = '') {
 }
 
 function tagRow(it) {
-  const t = store.allTags(it);
-  return `<div class="tagrow">${t.map(x => `<span class="tchip${x === tags.PENDING ? ' pend' : ''}"><a href="#/tag/${encodeURIComponent(x)}">${x === tags.PENDING ? 'In attesa' : '#' + esc(x)}</a><button data-rm="${esc(x)}" aria-label="Togli ${esc(x)}">×</button></span>`).join('')}<button class="tadd">＋ Raccolta</button></div>`;
+  const t = tags.realTags(it);
+  const pend = tags.isPending(it) ? `<a class="tchip pend" href="#/tag/${tags.PENDING}"><span>In attesa</span></a>` : '';
+  return `<div class="tagrow">${pend}${t.map(x => `<span class="tchip"><a href="#/tag/${encodeURIComponent(x)}">${esc(tags.tagLabel(x))}</a><button data-rm="${esc(x)}" aria-label="Togli ${esc(x)}">×</button></span>`).join('')}<button class="tadd">＋ Raccolta</button></div>`;
 }
 
 // Anteprima senza ripetere il titolo quando la nota inizia proprio con quello.
@@ -355,46 +355,78 @@ function viewHome(filter) {
 
 
 let tagFilter = '';
+function albumCard(t, { cls = '' } = {}) {
+  const its = tags.withTag(t);
+  const cover = sorted(i => its.includes(i) && i.type === 'photo')[0];
+  const nP = its.filter(i => i.type === 'photo').length, nN = its.length - nP;
+  const subs = t === tags.PENDING ? 0 : tags.childrenOf(t).length;
+  return `<a class="album ${cls}${t === tags.PENDING ? ' pending' : ''}" href="#/tag/${encodeURIComponent(t)}">
+    <div class="cover">${cover ? `<img data-thumb="${esc(cover.thumbKey || cover.blobKey)}" alt="">` : `<span class="noteicon">✎</span>`}</div>
+    <b>${esc(tags.tagName(t))}</b>
+    <small>${[nP ? `${nP} foto` : '', nN ? `${nN} note` : '', subs ? `${subs} sotto-raccolt${subs === 1 ? 'a' : 'e'}` : ''].filter(Boolean).join(' · ') || 'vuota'}</small></a>`;
+}
+
 function viewTag(tag) {
   tag = tags.normTag(tag);
-  const all = sorted(it => store.allTags(it).includes(tag));
+  const pending = tag === tags.PENDING;
+  const all = sorted(it => tags.withTag(tag).includes(it));
   const nP = all.filter(i => i.type === 'photo').length;
   const list = all.filter(it => !tagFilter || it.type === tagFilter);
-  setTitle(tag === tags.PENDING ? 'In attesa' : '#' + tag, [nP ? `${nP} foto` : '', all.length - nP ? `${all.length - nP} note` : ''].filter(Boolean).join(' · ') || 'vuota');
-  sel.ctx = { tag };
-  view.innerHTML = `
+  const parent = tags.parentOf(tag);
+  setTitle(pending ? 'In attesa' : tags.tagName(tag),
+    pending ? `${nP} foto senza raccolta` : [parent ? `in ${tags.tagLabel(parent)}` : '', nP ? `${nP} foto` : '', all.length - nP ? `${all.length - nP} note` : ''].filter(Boolean).join(' · ') || 'vuota');
+  sel.ctx = { tag: pending ? null : tag };
+  const subs = pending ? [] : tags.childrenOf(tag).sort();
+  view.innerHTML = `<div class="taghead">
+    ${parent ? `<nav class="crumbs">${tags.parentOf(tag) ? tag.split('/').slice(0, -1).map((_, i, arr) => { const t = tag.split('/').slice(0, i + 1).join('/'); return `<a href="#/tag/${encodeURIComponent(t)}">${esc(tags.tagName(t))}</a>`; }).join(' › ') + ' ›' : ''} <b>${esc(tags.tagName(tag))}</b></nav>` : ''}
     <div class="viewbar">
-      <div class="seg" role="tablist">
+      ${pending ? '<span></span>' : `<div class="seg" role="tablist">
         <button data-t="" class="${!tagFilter ? 'on' : ''}">Tutto</button>
         <button data-t="photo" class="${tagFilter === 'photo' ? 'on' : ''}">Foto</button>
         <button data-t="note" class="${tagFilter === 'note' ? 'on' : ''}">Note</button>
-      </div>
+      </div>`}
       <button class="textbtn" data-a="sel">Seleziona</button>
-      ${tag === tags.PENDING ? '' : '<button class="iconbtn more" data-a="menu" aria-label="Altre azioni">⋯</button>'}
+      ${pending ? '' : '<button class="iconbtn more" data-a="menu" aria-label="Altre azioni">⋯</button>'}
     </div>
-    ${tag === tags.PENDING && all.length ? `<p class="pending-hint">Foto importate senza raccolta. Tieni premuto (o tocca <b>Seleziona</b>), scegli le foto e dai loro una raccolta: escono da qui da sole.</p>` : ''}`;
-  view.querySelector('.viewbar').addEventListener('click', async (e) => {
-    const b = e.target.closest('button'); if (!b) return;
+    ${pending && all.length ? `<p class="pending-hint">Foto senza raccolta. Tieni premuto (o tocca <b>Seleziona</b>), scegli le foto e dai loro una raccolta: escono da qui da sole.</p>` : ''}
+    ${subs.length ? `<div class="subalbums">${subs.map(t => albumCard(t, { cls: 'sub' })).join('')}<button class="album sub addsub" data-a="newsub"><div class="cover"><span class="noteicon">＋</span></div><b>Sotto-raccolta</b><small>nuova</small></button></div>` : ''}</div>`;
+  hydrate(view);
+  const newSub = async () => {
+    const name = await askText(`Nuova sotto-raccolta in “${tags.tagName(tag)}”`, '');
+    if (!name || !tags.normTag(name)) return;
+    pendingNewTag = tag + '/' + tags.normTag(name.replace(/\//g, '-'));
+    toast('Scegli le foto da mettere nella sotto-raccolta');
+    startSelect();
+    sel.ctx = { tag, newTag: pendingNewTag };
+    pendingNewTag = null;
+    selBar();
+  };
+  $('.taghead', view).addEventListener('click', async (e) => {
+    const b = e.target.closest('.viewbar button, [data-a=newsub]'); if (!b) return;
+    e.preventDefault();
     if (b.dataset.t !== undefined) { tagFilter = b.dataset.t; route(); return; }
     if (b.dataset.a === 'sel') startSelect();
     let a = b.dataset.a;
     if (a === 'menu') {
-      a = await sheet(`<h3>#${esc(tag)}</h3>
-        <button class="big" data-v="ren">✎ Rinomina raccolta</button>
-        <button class="big danger" data-v="drop">Elimina raccolta<small>Foto e note restano, sparisce solo la raccolta</small></button>`);
+      a = await sheet(`<h3>${esc(tags.tagLabel(tag))}</h3>
+        <button class="big" data-v="newsub">＋ Nuova sotto-raccolta<small>Per esempio una pianta, un viaggio, una persona dentro “${esc(tags.tagName(tag))}”</small></button>
+        <button class="big" data-v="ren">✎ Rinomina</button>
+        <button class="big danger" data-v="drop">Elimina raccolta<small>Foto e note restano, sparisce solo la raccolta${subs.length ? ' (con le sue sotto-raccolte)' : ''}</small></button>`);
     }
+    if (a === 'newsub') return newSub();
     if (a === 'ren') {
-      const to = await askText('Rinomina raccolta', tag);
-      if (to && tags.normTag(to) !== tag) { await tags.renameTag(tag, to); location.replace('#/tag/' + encodeURIComponent(tags.normTag(to))); }
+      const to = await askText('Rinomina raccolta', tags.tagName(tag));
+      const full = to && (parent ? parent + '/' : '') + tags.normTag(to.replace(/\//g, '-'));
+      if (to && full !== tag) { await tags.renameTag(tag, full); location.replace('#/tag/' + encodeURIComponent(full)); }
     }
     if (a === 'drop') {
-      if (!confirm(`Togliere #${tag} da ${all.length} element${all.length === 1 ? 'o' : 'i'}? Foto e note restano, sparisce solo la raccolta.`)) return;
-      await tags.removeTag(all, tag); toast('Raccolta eliminata'); location.replace('#/raccolte');
+      if (!confirm(`Eliminare la raccolta “${tags.tagLabel(tag)}”${subs.length ? ' e le sue sotto-raccolte' : ''}? Le ${all.length} foto e note restano.`)) return;
+      await tags.removeTag(all, tag, { deep: true }); toast('Raccolta eliminata'); location.replace(parent ? '#/tag/' + encodeURIComponent(parent) : '#/raccolte');
     }
   });
-  view.appendChild(grid(list, { empty: 'Nessun elemento in questa raccolta.' }));
+  view.appendChild(grid(list, { empty: pending ? 'Nessuna foto in attesa: tutte hanno una raccolta.' : 'Nessun elemento in questa raccolta.' }));
   // foto che potrebbero stare in questa raccolta (in base a quelle che ci sono già)
-  const sug = nP ? tags.suggestForTag(tag, 12) : [];
+  const sug = nP && !pending ? tags.suggestForTag(tag, 12) : [];
   if (sug.length) {
     const box = document.createElement('section');
     box.className = 'suggest-box';
@@ -403,8 +435,8 @@ function viewTag(tag) {
       <button class="btn" data-addall="1">Aggiungi tutte (${sug.length})</button>`;
     box.addEventListener('click', async (e) => {
       const one = e.target.closest('[data-add]'), allB = e.target.closest('[data-addall]');
-      if (one) { await tags.addTag([items.get(one.dataset.add)], tag); toast(`Aggiunta a #${tag}`); }
-      if (allB) { await tags.addTag(sug, tag); toast(`${sug.length} foto aggiunte a #${tag}`); }
+      if (one) { await tags.addTag([items.get(one.dataset.add)], tag); toast(`Aggiunta a ${tags.tagLabel(tag)}`); }
+      if (allB) { await tags.addTag(sug, tag); toast(`${sug.length} foto aggiunte a ${tags.tagLabel(tag)}`); }
     });
     view.appendChild(box);
     hydrate(box);
@@ -412,34 +444,41 @@ function viewTag(tag) {
   return () => { sel.ctx = null; };
 }
 
-// ---------- raccolte (i tag come cartelle) ----------
+// ---------- raccolte (i tag come cartelle, con sotto-raccolte) ----------
+let collQuery = '';
 function viewCollections() {
   setTitle('Raccolte', 'i tuoi tag, come cartelle');
-  const counts = tags.tagCounts();
-  const groups = [...counts.keys()].map(t => {
-    const its = sorted(it => store.allTags(it).includes(t));
-    const cover = its.find(i => i.type === 'photo');
-    const last = Math.max(...its.map(i => i.updated || i.created || 0));
-    return { t, its, cover, last, nP: its.filter(i => i.type === 'photo').length };
-  }).sort((a, b) => (b.t === tags.PENDING) - (a.t === tags.PENDING) || b.last - a.last);
-  const untagged = [...items.values()].filter(i => i.type === 'photo' && !store.allTags(i).length);
+  const pend = tags.withTag(tags.PENDING).length;
   view.innerHTML = `
+    <form class="searchbar small" autocomplete="off"><input type="search" placeholder="Cerca una raccolta (es. natura)" value="${esc(collQuery)}" enterkeyhint="search"></form>
     <div class="viewbar">
       <button class="pillbtn primary" data-a="new">＋ Nuova raccolta</button>
       <a class="textbtn" href="#/grafo">⁂ Grafo</a>
     </div>
-    ${!groups.length ? `<div class="welcome"><h2>Nessuna raccolta</h2>
-      <p>Una raccolta è un tag: aprila da una foto con <b>＋ Raccolta</b>, oppure tieni premuto su più foto per sceglierle insieme e aggiungerle tutte.</p>
-      <p class="small muted">A differenza delle cartelle, una foto può stare in più raccolte.</p></div>` : ''}
-    <div class="albums">
-      ${groups.map(g => `<a class="album${g.t === tags.PENDING ? ' pending' : ''}" href="#/tag/${encodeURIComponent(g.t)}">
-        <div class="cover">${g.cover ? `<img data-thumb="${esc(g.cover.thumbKey || g.cover.blobKey)}" alt="">` : `<span class="noteicon">✎</span>`}</div>
-        <b>${esc(tags.tagLabel(g.t))}</b><small>${[g.nP ? `${g.nP} foto` : '', g.its.length - g.nP ? `${g.its.length - g.nP} note` : ''].filter(Boolean).join(' · ')}</small></a>`).join('')}
-      ${untagged.length ? `<a class="album untagged" href="#/senza-raccolta">
-        <div class="cover">${untagged[0] ? `<img data-thumb="${esc(untagged[0].thumbKey || untagged[0].blobKey)}" alt="">` : ''}</div>
-        <b>Senza raccolta</b><small>${untagged.length} foto da sistemare</small></a>` : ''}
-    </div>`;
-  hydrate(view);
+    <div class="coll-results"></div>`;
+  const out = $('.coll-results', view);
+  const paint = () => {
+    const q = collQuery.trim();
+    if (q) {
+      const found = tags.searchCollections(q);
+      out.innerHTML = found.length
+        ? `<div class="albums">${found.map(t => albumCard(t)).join('')}</div>${found.some(t => t.includes('/')) ? '' : ''}`
+        : `<p class="empty">Nessuna raccolta per “${esc(q)}”.</p>`;
+      out.querySelectorAll('.album').forEach((a, i) => { const t = found[i]; if (t.includes('/')) a.querySelector('b').textContent = tags.tagLabel(t); });
+    } else {
+      const groups = tags.topLevel().map(t => ({ t, last: Math.max(...tags.withTag(t).map(i => i.updated || i.created || 0)) }))
+        .sort((a, b) => b.last - a.last);
+      out.innerHTML = `${!groups.length && !pend ? `<div class="welcome"><h2>Nessuna raccolta</h2>
+          <p>Una raccolta è un tag: aprila da una foto con <b>＋ Raccolta</b>, oppure tieni premuto su più foto per sceglierle insieme.</p>
+          <p class="small muted">Una foto può stare in più raccolte, e una raccolta può avere sotto-raccolte (es. piante › kalanchoe).</p></div>` : ''}
+        <div class="albums">${pend ? albumCard(tags.PENDING) : ''}${groups.map(g => albumCard(g.t)).join('')}</div>`;
+    }
+    hydrate(out);
+  };
+  paint();
+  const input = $('input', view);
+  input.addEventListener('input', () => { collQuery = input.value; paint(); });
+  $('form', view).addEventListener('submit', e => { e.preventDefault(); input.blur(); });
   view.querySelector('[data-a=new]').onclick = async () => {
     const t = await pickTag({ title: 'Nuova raccolta' });
     if (!t) return;
@@ -449,14 +488,6 @@ function viewCollections() {
   };
 }
 
-// Foto senza alcun tag: comode da sistemare a gruppi
-function viewUntagged() {
-  const list = sorted(i => i.type === 'photo' && !store.allTags(i).length);
-  setTitle('Senza raccolta', `${list.length} foto`);
-  view.innerHTML = `<div class="viewbar"><span></span><button class="textbtn" data-a="sel">Seleziona</button></div>`;
-  view.querySelector('[data-a=sel]').onclick = () => startSelect();
-  view.appendChild(grid(list, { empty: 'Tutte le foto sono in almeno una raccolta.' }));
-}
 let pendingNewTag = null;
 
 let lastQuery = '';
@@ -472,9 +503,11 @@ function viewSearch(q) {
       </div>
     </div>
     <div class="aihint"></div>
+    <div class="collbox"></div>
     <div id="results"></div>`;
   const input = $('input', view);
   const hint = $('.aihint', view);
+  const collBox = $('.collbox', view);
   let type = null;
   const updHint = () => {
     const s = ai.state;
@@ -496,8 +529,10 @@ function viewSearch(q) {
     const query = input.value.trim();
     lastQuery = query;
     const out = $('#results', view);
-    if (!query) { out.innerHTML = '<p class="empty">Scrivi cosa cerchi, anche con parole diverse da quelle nella nota.</p>'; return; }
+    if (!query) { collBox.innerHTML = ''; out.innerHTML = '<p class="empty">Scrivi cosa cerchi, anche con parole diverse da quelle nella nota.</p>'; return; }
     const my = ++token;
+    const colls = tags.searchCollections(query).slice(0, 8);
+    collBox.innerHTML = colls.length ? `<h4 class="weak-h">Raccolte</h4><div class="collchips">${colls.map(t => `<a href="#/tag/${encodeURIComponent(t)}">${esc(tags.tagLabel(t))} <small>${tags.withTag(t).length}</small></a>`).join('')}</div>` : '';
     out.replaceChildren(resultsGrid(search.search(query, {}, { type })));
     if (ai.state.queryReady) {
       const qv = await ai.queryVectors(query);
@@ -964,28 +999,74 @@ async function addMenu() {
   }
 }
 
-async function addFiles(files) {
-  if (!files.length) return;
-  io.persist();
-  let added = 0, dup = 0, last = null;
-  const newOnes = [];
-  for (const [i, f] of files.entries()) {
-    if (files.length > 1) toast(`Aggiungo ${i + 1}/${files.length}…`, 10000);
-    try {
-      const { item, duplicate } = await store.addPhoto(f, { source: 'app' });
-      duplicate ? dup++ : added++;
-      if (!duplicate) newOnes.push(item);
-      last = item;
-    } catch (e) { console.error(e); }
+// ---------- import con avanzamento ----------
+// Un import grande deve: fermare analisi e OCR, tenere acceso lo schermo, mostrare a che punto è
+// e non fermarsi se una foto dà problemi.
+let wakeLock = null;
+function progressPanel(total) {
+  const el = document.createElement('div');
+  el.className = 'progress-panel';
+  el.innerHTML = `<b>Importo le foto…</b><span class="cnt">0 di ${total}</span><progress max="${total}" value="0"></progress>
+    <small>Tieni l'app aperta finché non ho finito.</small>`;
+  document.body.appendChild(el);
+  return {
+    set(i) { $('.cnt', el).textContent = `${i} di ${total}`; $('progress', el).value = i; },
+    close() { el.remove(); },
+  };
+}
+
+async function withImport(total, fn) {
+  ai.setBusy(true);
+  try { wakeLock = await navigator.wakeLock?.request('screen'); } catch { /* non disponibile */ }
+  const panel = total > 1 ? progressPanel(total) : null;
+  try { return await fn(i => panel?.set(i)); }
+  finally {
+    panel?.close();
+    try { await wakeLock?.release(); } catch { }
+    wakeLock = null;
+    ai.setBusy(false);
   }
+}
+
+function importSummary(added, dup, errors) {
   const msg = [];
   if (added) msg.push(added === 1 ? '1 foto aggiunta' : `${added} foto aggiunte`);
   if (dup) msg.push(dup === 1 ? (added ? '1 era già presente' : 'Questa foto c\'era già') : `${dup} erano già presenti`);
-  if (!newOnes.length) { toast(msg.join(', ') || 'Nessuna foto aggiunta'); if (last) location.hash = `#/i/${last.id}`; return; }
-  if (dup) toast(msg.join(', '));
-  const where = await fileNewPhotos(newOnes);
+  if (errors.length) msg.push(`${errors.length} non importat${errors.length === 1 ? 'a' : 'e'}`);
+  return msg.join(', ') || 'Nessuna foto aggiunta';
+}
+
+async function addFiles(files) {
+  if (!files.length) return;
+  io.persist();
+  let dup = 0, last = null;
+  const newOnes = [], errors = [];
+  await withImport(files.length, async (step) => {
+    for (const [i, f] of files.entries()) {
+      step(i + 1);
+      try {
+        const { item, duplicate } = await store.addPhoto(f, { source: 'app' });
+        duplicate ? dup++ : newOnes.push(item);
+        last = item;
+      } catch (e) {
+        console.error(e);
+        errors.push(`${f.name}: ${e.message || e}`);
+      }
+      await new Promise(r => setTimeout(r, 0));
+    }
+  });
+  const summary = importSummary(newOnes.length, dup, errors);
+  if (!newOnes.length) { if (errors.length) showImportErrors(summary, errors); else toast(summary); if (last) location.hash = `#/i/${last.id}`; return; }
+  const note = dup || errors.length ? summary + (errors.length ? ` (non leggibili: ${errors.slice(0, 3).map(e => e.split(':')[0]).join(', ')}${errors.length > 3 ? '…' : ''}).` : '.') : '';
+  const where = await fileNewPhotos(newOnes, note);
   if (newOnes.length === 1) location.hash = `#/i/${newOnes[0].id}`;
   else location.hash = '#/tag/' + encodeURIComponent(where);
+}
+
+function showImportErrors(summary, errors) {
+  sheet(`<h3>${esc(summary)}</h3>
+    <p class="small">Queste foto non sono entrate. Se riprovi a importarle, quelle già presenti vengono saltate.</p>
+    <pre class="errlist">${esc(errors.slice(0, 20).join('\n'))}${errors.length > 20 ? `\n… e altre ${errors.length - 20}` : ''}</pre>`);
 }
 
 // ---------- router ----------
@@ -1003,7 +1084,7 @@ async function route() {
     case undefined: r = viewHome('tutto'); break;
     case 'foto': r = viewHome('foto'); break;
     case 'note': r = viewHome('note'); break;
-    case 'tag': r = viewTag(parts[1]); break;
+    case 'tag': r = viewTag(parts.slice(1).join('/')); break;   // le sotto-raccolte contengono "/"
     case 'cerca': r = viewSearch(parts[1]); break;
     case 'i': r = viewItem(parts[1], { edit: parts[2] === 'edit' }); break;
     case 'crea': {
@@ -1013,7 +1094,7 @@ async function route() {
       return;
     }
     case 'raccolte': r = viewCollections(); break;
-    case 'senza-raccolta': r = viewUntagged(); break;
+    case 'senza-raccolta': location.replace('#/tag/' + tags.PENDING); return;
     case 'grafo': r = viewGraph(); break;
     case 'altro': r = viewMore(); break;
     default: r = viewHome('tutto');
@@ -1039,26 +1120,46 @@ async function route() {
 
 function rerender(parts) {
   view.innerHTML = '';
-  if (parts[0] === 'tag') viewTag(parts[1]);
+  if (parts[0] === 'tag') viewTag(parts.slice(1).join('/'));
   else if (parts[0] === 'raccolte') viewCollections();
-  else if (parts[0] === 'senza-raccolta') viewUntagged();
   else viewHome(parts[0] === 'foto' ? 'foto' : parts[0] === 'note' ? 'note' : 'tutto');
   if (sel.on) selBar();
 }
 
 // ---------- avvio ----------
+// Le condivisioni restano nella "casella" finché non sono state importate: se l'app
+// viene chiusa a metà, alla riapertura riprende (le foto già entrate vengono saltate).
+let sharing = false;
 async function handleShared() {
-  const inbox = await db.takeInbox();
+  if (sharing) return;
+  const inbox = await db.getAll('inbox');
   if (!inbox.length) return;
-  let created = [];
-  for (const e of inbox) created = created.concat(await io.importShared(e));
-  history.replaceState(null, '', location.pathname);
+  sharing = true;
+  let created = [], errors = [], dup = 0;
+  try {
+    const total = inbox.reduce((a, e) => a + (e.files?.length || 0), 0);
+    let done = 0;
+    await withImport(total, async (step) => {
+      for (const e of inbox) {
+        const base = done;
+        const r = await io.importShared(e, (i) => step(base + i));
+        done += e.files?.length || 0;
+        created = created.concat(r.created); errors = errors.concat(r.errors); dup += r.dup;
+        await db.del('inbox', e.id);
+      }
+    });
+  } finally { sharing = false; }
+  history.replaceState(null, '', location.pathname + location.hash);
+  const summary = importSummary(created.filter(c => c.type === 'photo').length, dup, errors);
   const photos = created.filter(c => c.type === 'photo' && !store.allTags(c).length);
+  if (!photos.length && errors.length) showImportErrors(summary, errors);
+  else if (!photos.length && dup) toast(summary, 4000);
+  const note = dup || errors.length ? summary + (errors.length ? ` (non leggibili: ${errors.slice(0, 3).map(e => e.split(':')[0]).join(', ')}${errors.length > 3 ? '…' : ''}).` : '.') : '';
   let where = null;
-  if (photos.length) { route(); where = await fileNewPhotos(photos); }
+  if (photos.length) { route(); where = await fileNewPhotos(photos, note); }
   if (created.length === 1) location.hash = `#/i/${created[0].id}`;
   else if (where) location.hash = '#/tag/' + encodeURIComponent(where);
-  else { toast(`${created.length} elementi aggiunti`); location.hash = '#/'; }
+  else if (created.length) { toast(`${created.length} elementi aggiunti`); location.hash = '#/'; }
 }
 
 // ---------- aggiornamenti ----------
@@ -1120,6 +1221,7 @@ async function boot() {
   await handleShared();
   route();
   store.repairPhotos().catch(e => console.error('riparazione foto', e));
+  tags.migratePending().catch(e => console.error(e));
   ai.init();
   // incolla un'immagine dagli appunti
   window.addEventListener('paste', (e) => {

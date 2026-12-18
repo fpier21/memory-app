@@ -316,3 +316,25 @@ body.selecting nav.bottom { visibility: hidden; }
 .pillbtn { border: 1px solid var(--line); background: var(--paper); color: var(--ink); border-radius: 999px; padding: 8px 14px; font: inherit; font-size: .9rem; }
 .pillbtn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 .sheet button.danger { color: var(--danger); }
+
+/* avanzamento import */
+.progress-panel { position: fixed; left: 12px; right: 12px; top: calc(env(safe-area-inset-top) + 12px); z-index: 70;
+  max-width: 520px; margin: 0 auto; background: var(--ink); color: var(--bg); border-radius: 16px; padding: 14px 16px;
+  display: grid; grid-template-columns: 1fr auto; gap: 6px 10px; box-shadow: 0 6px 24px rgba(0,0,0,.25); }
+.progress-panel progress { grid-column: 1 / -1; width: 100%; height: 8px; accent-color: var(--accent); }
+.progress-panel small { grid-column: 1 / -1; opacity: .75; }
+.errlist { white-space: pre-wrap; font-size: .75rem; background: var(--bg); padding: 8px; border-radius: 8px; max-height: 40vh; overflow: auto; }
+
+.searchbar.small input { padding: 11px 14px; font-size: .98rem; margin-bottom: 10px; }
+.crumbs { padding: 0 6px 8px; font-size: .85rem; color: var(--muted); }
+.crumbs a { color: var(--accent2); text-decoration: none; }
+.subalbums { display: flex; gap: 10px; overflow-x: auto; padding: 0 2px 14px; scrollbar-width: none; }
+.subalbums .album.sub { flex: none; width: 108px; }
+.subalbums .album.sub .cover { border-radius: 12px; }
+.album.addsub { border: 0; background: none; padding: 0; text-align: left; font: inherit; color: var(--ink); }
+.album.addsub .cover { outline: 2px dashed var(--line); outline-offset: -6px; box-shadow: none; background: transparent; }
+.collbox:empty { display: none; }
+.collchips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 4px 10px; }
+.collchips a { background: color-mix(in srgb, var(--accent2) 14%, transparent); color: var(--accent2); text-decoration: none; border-radius: 999px; padding: 5px 12px; font-size: .88rem; }
+.collchips small { opacity: .7; }
+a.tchip.pend { text-decoration: none; padding: 4px 11px; font-size: .85rem; }
