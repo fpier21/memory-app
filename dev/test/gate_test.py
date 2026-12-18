@@ -22,6 +22,9 @@ async def main():
           // 2) 10 foto: nessuna pertinente (0–0.06) -> nessun risultato
           const ph=[]; for(let i=0;i<10;i++){const n=await st.createNote({title:'foto '+i}); ph.push(n); await se.setVec('img',n.id,mk(0.06*i/9,i+10));}
           out.imgNone=se.search('zzzz',{img:q}).map(r=>r.item.title);
+          await se.setVec('img',ph[5].id,mk(0.08,41));
+          const w=se.search('zzzz',{img:q}); out.weak=[w.map(r=>r.item.title), w.weak.map(i=>i.title)];
+          await se.setVec('img',ph[5].id,mk(0.03,41));
           // 3) una foto pertinente (0.14)
           await se.setVec('img',ph[3].id,mk(0.14,40));
           out.imgOne=se.search('zzzz',{img:q}).map(r=>r.item.title);

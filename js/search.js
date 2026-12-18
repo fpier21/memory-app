@@ -150,10 +150,16 @@ export function search(query, qv = {}, { type = null } = {}) {
     lists.push({ w: 0.9, ids: keep.map(([id]) => id) });
     keep.forEach(([id]) => mark(id, 'significato'));
   }
+  let weak = [];
   if (qv.img) {
-    const keep = gate(rank('img', qv.img, 0), GATES.img);
+    const all = rank('img', qv.img, 0);
+    const keep = gate(all, GATES.img);
     lists.push({ w: 1.0, ids: keep.map(([id]) => id) });
     keep.forEach(([id]) => mark(id, 'immagine'));
+    // Foto "forse": prime in classifica ma senza un distacco netto. Con le parole singole
+    // (es. "mondrian", "quadro") il modello spesso indovina ma con poco margine: le si mostra
+    // a parte, così non si perdono e non inquinano i risultati sicuri.
+    weak = weakMatches(all, new Set(keep.map(([id]) => id)));
   }
 
   const score = new Map();
@@ -164,7 +170,21 @@ export function search(query, qv = {}, { type = null } = {}) {
     .map(([id, s]) => ({ item: items.get(id), score: s, why: why.get(id) }))
     .filter(r => r.item && (!type || r.item.type === type));
   res.sort((a, b) => b.score - a.score);
-  return res.slice(0, 80);
+  const out = res.slice(0, 80);
+  const shown = new Set(out.map(r => r.item.id));
+  out.weak = weak.filter(id => !shown.has(id)).map(id => items.get(id))
+    .filter(it => it && (!type || it.type === type));
+  return out;
+}
+
+function weakMatches(all, exclude) {
+  if (!all.length) return [];
+  const n = all.length;
+  const mean = all.reduce((a, [, s]) => a + s, 0) / n;
+  const std = Math.sqrt(all.reduce((a, [, s]) => a + (s - mean) ** 2, 0) / n) || 1e-6;
+  return all.slice(0, 4)
+    .filter(([id, s]) => !exclude.has(id) && s >= 0.07 && (n < 20 || (s - mean) / std >= 1.8))
+    .map(([id]) => id);
 }
 
 // Per controllare a mano le soglie dalla console: punteggi grezzi di una query.

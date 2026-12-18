@@ -198,8 +198,17 @@ function viewSearch(q) {
 }
 
 function resultsGrid(res) {
-  if (!res.length) { const p = document.createElement('p'); p.className = 'empty'; p.textContent = 'Nessun risultato.'; return p; }
-  return grid(res.map(r => r.item), { why: new Map(res.map(r => [r.item.id, r.why])) });
+  const wrap = document.createElement('div');
+  if (res.length) wrap.appendChild(grid(res.map(r => r.item), { why: new Map(res.map(r => [r.item.id, r.why])) }));
+  if (res.weak?.length) {
+    const h = document.createElement('h4');
+    h.className = 'weak-h';
+    h.textContent = res.length ? 'Foto che potrebbero corrispondere' : 'Nessun risultato sicuro · foto che potrebbero corrispondere';
+    wrap.appendChild(h);
+    wrap.appendChild(grid(res.weak));
+  }
+  if (!res.length && !res.weak?.length) wrap.innerHTML = '<p class="empty">Nessun risultato.</p>';
+  return wrap;
 }
 
 // ---------- dettaglio ----------

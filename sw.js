@@ -2,7 +2,7 @@
 import { put } from './js/db.js';
 
 // VERSION cambia a ogni modifica dell'app (lo aggiorna dev/bump-version.py).
-const VERSION = '8d9f2b07d9';
+const VERSION = 'e3f3f76d43';
 const SHELL = `memoria-shell-${VERSION}`;
 // Le librerie pesanti hanno una cache a parte: cambia solo se cambiano loro.
 const VENDOR = 'memoria-vendor-1';
