@@ -126,24 +126,74 @@ async function sha256(buf) {
   return [...new Uint8Array(h)].map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
-export async function makeThumb(blob, max = 512) {
-  const bmp = await createImageBitmap(blob);
-  const { width, height } = bmp;
-  const scale = Math.min(1, max / Math.max(width, height));
-  const w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale));
-  let out;
+async function drawToJpeg(src, w, h) {
   if (typeof OffscreenCanvas !== 'undefined') {
     const c = new OffscreenCanvas(w, h);
-    c.getContext('2d').drawImage(bmp, 0, 0, w, h);
-    out = await c.convertToBlob({ type: 'image/jpeg', quality: 0.82 });
-  } else {
-    const c = document.createElement('canvas');
-    c.width = w; c.height = h;
-    c.getContext('2d').drawImage(bmp, 0, 0, w, h);
-    out = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.82));
+    c.getContext('2d').drawImage(src, 0, 0, w, h);
+    return c.convertToBlob({ type: 'image/jpeg', quality: 0.82 });
   }
-  bmp.close?.();
-  return { thumb: out, width, height };
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  c.getContext('2d').drawImage(src, 0, 0, w, h);
+  return new Promise((res, rej) => c.toBlob(b => (b ? res(b) : rej(new Error('toBlob vuoto'))), 'image/jpeg', 0.82));
+}
+
+const fit = (width, height, max) => {
+  const k = Math.min(1, max / Math.max(width, height));
+  return [Math.max(1, Math.round(width * k)), Math.max(1, Math.round(height * k))];
+};
+
+// Miniatura robusta: le foto da 50–200 MP dei telefoni possono far fallire la decodifica intera,
+// quindi si prova in più modi, dal più veloce al più parsimonioso di memoria.
+export async function makeThumb(blob, max = 512) {
+  const errors = [];
+  // 1) decodifica normale
+  try {
+    const bmp = await createImageBitmap(blob);
+    const { width, height } = bmp;
+    const [w, h] = fit(width, height, max);
+    const thumb = await drawToJpeg(bmp, w, h);
+    bmp.close?.();
+    return { thumb, width, height };
+  } catch (e) { errors.push('bitmap: ' + (e?.message || e)); }
+  // 2) tramite <img>, che Chrome sa decodificare anche in versione ridotta
+  if (typeof Image !== 'undefined') {
+    const url = URL.createObjectURL(blob);
+    try {
+      const img = new Image();
+      img.decoding = 'async';
+      img.src = url;
+      await img.decode();
+      const width = img.naturalWidth, height = img.naturalHeight;
+      const [w, h] = fit(width, height, max);
+      const thumb = await drawToJpeg(img, w, h);
+      return { thumb, width, height };
+    } catch (e) { errors.push('img: ' + (e?.message || e)); }
+    finally { URL.revokeObjectURL(url); }
+  }
+  // 3) decodifica già ridotta (dimensioni originali ignote)
+  try {
+    const bmp = await createImageBitmap(blob, { resizeWidth: max, resizeQuality: 'medium' });
+    const thumb = await drawToJpeg(bmp, bmp.width, bmp.height);
+    bmp.close?.();
+    return { thumb, width: null, height: null };
+  } catch (e) { errors.push('ridotta: ' + (e?.message || e)); }
+  const err = new Error(errors.join(' | '));
+  throw err;
+}
+
+// Nomi senza significato (es. "1000154102", "IMG_20250814_194210"): meglio un titolo con la data.
+export function isGenericName(name) {
+  const st = stripExt(name || '');
+  return /^\d{5,}$/.test(st) || /^(img|pxl|dsc|dcim|image|photo|foto|screenshot|scr|mvimg|wp)[_\- ]?\d/i.test(st) || /^[0-9a-f-]{20,}$/i.test(st);
+}
+
+const MONTHS = ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ott', 'nov', 'dic'];
+export function photoTitle(name, ts) {
+  const d = new Date(ts || Date.now());
+  const p = n => String(n).padStart(2, '0');
+  const kind = /screenshot|^scr/i.test(name || '') ? 'Screenshot' : 'Foto';
+  return `${kind} ${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()} ${p(d.getHours())}.${p(d.getMinutes())}`;
 }
 
 // Aggiunge una foto. Se esiste già (stesso contenuto) restituisce quella esistente.
@@ -161,24 +211,26 @@ export async function addPhoto(file, { title, created, body = '', tags = [], sou
   const taken = meta.DateTimeOriginal || meta.CreateDate;
   const takenAt = taken instanceof Date && !isNaN(taken) ? taken.getTime() : null;
 
-  let thumb = null, width = null, height = null, unsupported = false;
-  try { ({ thumb, width, height } = await makeThumb(file)); } catch { unsupported = true; }
+  // si lavora sui byte già letti: rileggere il file del selettore Android a volte fallisce
+  const original = new Blob([buf], { type: file.type || 'image/jpeg' });
+  let thumb = null, width = null, height = null, thumbError = null;
+  try { ({ thumb, width, height } = await makeThumb(original)); } catch (e) { thumbError = String(e.message || e).slice(0, 300); }
 
   const id = uid();
   const blobKey = 'o_' + id, thumbKey = thumb ? 't_' + id : null;
   const when = created || takenAt || file.lastModified || Date.now();
   const it = {
     id, type: 'photo',
-    title: uniqueTitle(title || stripExt(fname)),
+    title: uniqueTitle(title || (isGenericName(fname) ? photoTitle(fname, when) : stripExt(fname))),
     name: fname, body, tags,
     created: when, updated: Date.now(), source,
     blobKey, thumbKey, mime: file.type || 'image/jpeg', size: file.size,
     width, height, takenAt,
     gps: (typeof meta.latitude === 'number' && typeof meta.longitude === 'number') ? { lat: meta.latitude, lon: meta.longitude } : null,
     camera: [meta.Make, meta.Model].filter(Boolean).join(' ') || null,
-    hash, ocr: null, ocrDone: false, unsupported,
+    hash, ocr: null, ocrDone: false, thumbError,
   };
-  await db.put('blobs', { id: blobKey, blob: new Blob([buf], { type: it.mime }) });
+  await db.put('blobs', { id: blobKey, blob: original });
   if (thumb) await db.put('blobs', { id: thumbKey, blob: thumb });
   items.set(id, it);
   await db.put('items', it);
@@ -187,6 +239,35 @@ export async function addPhoto(file, { title, created, body = '', tags = [], sou
 }
 
 function stripExt(n) { return n.replace(/\.[a-z0-9]{2,5}$/i, ''); }
+
+// Sistema le foto aggiunte con versioni precedenti: miniature mancanti e titoli numerici.
+export async function repairPhotos() {
+  let fixed = 0;
+  for (const it of [...items.values()]) {
+    if (it.type !== 'photo') continue;
+    let dirty = false;
+    if ('unsupported' in it) { delete it.unsupported; dirty = true; }
+    if (!it.thumbKey) {
+      const original = await getBlob(it.blobKey);
+      if (original) {
+        try {
+          const { thumb, width, height } = await makeThumb(original);
+          it.thumbKey = 't_' + it.id;
+          await db.put('blobs', { id: it.thumbKey, blob: thumb });
+          if (width) { it.width = width; it.height = height; }
+          it.thumbError = null;
+          dirty = true;
+        } catch (e) { it.thumbError = String(e.message || e).slice(0, 300); dirty = true; }
+      }
+    }
+    if (dirty) { await db.put('items', it); emit('update', it); fixed++; }
+    if (it.title === stripExt(it.name || '') && isGenericName(it.name)) {
+      await update(it, { title: photoTitle(it.name, it.takenAt || it.created) });
+      fixed++;
+    }
+  }
+  return fixed;
+}
 
 export async function update(item, patch) {
   const oldTitle = item.title;

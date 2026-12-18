@@ -110,7 +110,7 @@ function txtSource(it) {
 function todo() {
   const out = [];
   for (const it of items.values()) {
-    if (it.type === 'photo' && !it.unsupported && !search.hasVec('img', it.id)) out.push(['img', it]);
+    if (it.type === 'photo' && !it.embedError && !search.hasVec('img', it.id)) out.push(['img', it]);
     const hasText = it.type === 'note' || (it.body && it.body.trim()) || (it.ocr && it.ocr.trim());
     if (hasText && !search.hasVec('txt', it.id, txtSource(it))) out.push(['txt', it]);
   }
@@ -142,7 +142,7 @@ export function kick() {
           }
         } catch (e) {
           console.error('indicizzazione fallita', it.id, e);
-          if (kind === 'img') { it.unsupported = true; await db.put('items', it); }
+          if (kind === 'img') { it.embedError = String(e?.message || e).slice(0, 300); await db.put('items', it); }
           else await search.setVec('txt', it.id, new Float32Array(384), txtSource(it)); // evita loop
         }
         await new Promise(r => setTimeout(r, 0));
@@ -179,7 +179,7 @@ export function kickOcr() {
     try {
       for (;;) {
         if (!state.ocr.enabled) break;
-        const list = [...items.values()].filter(it => it.type === 'photo' && !it.ocrDone && !it.unsupported)
+        const list = [...items.values()].filter(it => it.type === 'photo' && !it.ocrDone)
           .sort((a, b) => (b.created || 0) - (a.created || 0));
         state.ocr.queue = list.length; emit();
         if (!list.length) break;

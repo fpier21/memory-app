@@ -43,7 +43,7 @@ function hydrate(root) {
 function card(it) {
   if (it.type === 'photo') {
     return `<a class="card photo" href="#/i/${it.id}">
-      ${it.unsupported ? `<div class="nothumb">${esc(it.name || 'foto')}</div>` : `<img data-thumb="${esc(it.thumbKey)}" alt="" style="aspect-ratio:${it.width || 4}/${it.height || 3}">`}
+      <img data-thumb="${esc(it.thumbKey || it.blobKey)}" alt="${esc(it.title)}" style="aspect-ratio:${it.width || 4}/${it.height || 3}">
       ${it.body ? `<div class="cap">${esc(plain(it.body, 80))}</div>` : ''}
     </a>`;
   }
@@ -199,7 +199,7 @@ function viewItem(id, { edit = false } = {}) {
   const isPhoto = it.type === 'photo';
   view.innerHTML = `
     <article class="detail ${isPhoto ? 'is-photo' : 'is-note'}">
-      ${isPhoto ? `<div class="hero">${it.unsupported ? `<div class="nothumb big">Formato non visualizzabile (${esc(it.mime)})</div>` : `<img id="heroimg" alt="">`}</div>` : ''}
+      ${isPhoto ? `<div class="hero"><img id="heroimg" alt=""></div>` : ''}
       <input class="ttl" value="${esc(it.title)}" aria-label="Titolo" spellcheck="true">
       <div class="toolbar">
         <button class="mode">${edit ? 'Fine' : 'Modifica'}</button>
@@ -219,8 +219,14 @@ function viewItem(id, { edit = false } = {}) {
   const ttl = $('.ttl', view), ta = $('textarea', view), md = $('.md', view), ed = $('.editor', view);
   const modeBtn = $('.mode', view);
 
-  if (isPhoto && !it.unsupported) {
-    store.blobURL(it.blobKey).then(u => { const im = $('#heroimg'); if (im && u) im.src = u; });
+  if (isPhoto) {
+    const im = $('#heroimg');
+    im.addEventListener('error', () => {
+      // l'originale non si apre: prova la miniatura, altrimenti spiega
+      if (it.thumbKey && !im.dataset.fallback) { im.dataset.fallback = '1'; store.blobURL(it.thumbKey).then(u => { if (u) im.src = u; }); return; }
+      $('.hero', view).innerHTML = `<div class="nothumb big">Non riesco a mostrare questa foto (${esc(it.mime)}).${it.thumbError ? `<br><small>${esc(it.thumbError)}</small>` : ''}</div>`;
+    });
+    store.blobURL(it.blobKey).then(u => { if (u) im.src = u; });
     $('.hero', view).addEventListener('click', () => openViewer(it));
   }
 
@@ -320,7 +326,7 @@ function renderRelations(it) {
 }
 
 function miniCard(it) {
-  if (it.type === 'photo') return `<a href="#/i/${it.id}" class="m photo"><img data-thumb="${esc(it.thumbKey)}" alt=""><span>${esc(it.title)}</span></a>`;
+  if (it.type === 'photo') return `<a href="#/i/${it.id}" class="m photo"><img data-thumb="${esc(it.thumbKey || it.blobKey)}" alt=""><span>${esc(it.title)}</span></a>`;
   return `<a href="#/i/${it.id}" class="m note"><b>${esc(it.title)}</b><span>${esc(plain(it.body, 70))}</span></a>`;
 }
 
@@ -719,6 +725,7 @@ async function boot() {
   }
   await handleShared();
   route();
+  store.repairPhotos().catch(e => console.error('riparazione foto', e));
   ai.init();
   // incolla un'immagine dagli appunti
   window.addEventListener('paste', (e) => {
