@@ -40,15 +40,20 @@ function hydrate(root) {
 }
 
 // ---------------- card ----------------
-function card(it) {
+const WHY = { parole: 'parole', significato: 'significato', immagine: 'immagine' };
+function whyBadge(why) {
+  return why && why.size ? `<div class="why">${[...why].map(w => `<span class="w-${w}">${WHY[w] || w}</span>`).join('')}</div>` : '';
+}
+
+function card(it, why) {
   if (it.type === 'photo') {
-    return `<a class="card photo" href="#/i/${it.id}">
+    return `<a class="card photo" href="#/i/${it.id}">${whyBadge(why)}
       <img data-thumb="${esc(it.thumbKey || it.blobKey)}" alt="${esc(it.title)}" style="aspect-ratio:${it.width || 4}/${it.height || 3}">
       ${it.body ? `<div class="cap">${esc(plain(it.body, 80))}</div>` : ''}
     </a>`;
   }
   const tags = store.allTags(it).slice(0, 3);
-  return `<a class="card note" href="#/i/${it.id}">
+  return `<a class="card note" href="#/i/${it.id}">${whyBadge(why)}
     ${it.pinned ? '<span class="pin" title="Fissata">●</span>' : ''}
     <h3>${esc(it.title)}</h3>
     <p>${esc(preview(it))}</p>
@@ -65,7 +70,7 @@ function preview(it) {
 }
 
 // Griglia a colonne con caricamento progressivo.
-function grid(list, { empty = 'Niente da mostrare.' } = {}) {
+function grid(list, { empty = 'Niente da mostrare.', why = null } = {}) {
   const wrap = document.createElement('div');
   if (!list.length) { wrap.innerHTML = `<p class="empty">${empty}</p>`; return wrap; }
   wrap.className = 'grid';
@@ -75,7 +80,7 @@ function grid(list, { empty = 'Niente da mostrare.' } = {}) {
   const more = () => {
     const chunk = list.slice(i, i + 40);
     i += chunk.length;
-    sentinel.insertAdjacentHTML('beforebegin', chunk.map(card).join(''));
+    sentinel.insertAdjacentHTML('beforebegin', chunk.map(it => card(it, why?.get(it.id))).join(''));
     hydrate(wrap);
     if (i >= list.length) obs.disconnect();
   };
@@ -188,7 +193,7 @@ function viewSearch(q) {
 
 function resultsGrid(res) {
   if (!res.length) { const p = document.createElement('p'); p.className = 'empty'; p.textContent = 'Nessun risultato.'; return p; }
-  return grid(res.map(r => r.item));
+  return grid(res.map(r => r.item), { why: new Map(res.map(r => [r.item.id, r.why])) });
 }
 
 // ---------- dettaglio ----------
@@ -722,6 +727,9 @@ function setupUpdates(reg) {
     if (document.visibilityState === 'visible' && Date.now() - last > 60_000) { last = Date.now(); reg.update().catch(() => {}); }
   });
 }
+
+// per le prove dalla console: await memoria.scores('tramonto')
+window.memoria = { scores: async (q) => search.debugScores(await ai.queryVectors(q), 15) };
 
 async function boot() {
   await store.loadAll();
