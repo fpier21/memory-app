@@ -1,7 +1,7 @@
 // Service worker: funzionamento offline + ricezione di "Condividi → Memoria".
 import { put } from './js/db.js';
 
-const VERSION = 'v1';
+const VERSION = 'v2';
 const SHELL = `memoria-shell-${VERSION}`;
 const VENDOR = `memoria-vendor-${VERSION}`;
 const SHELL_FILES = [

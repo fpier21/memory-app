@@ -485,7 +485,10 @@ function viewMore() {
       $('#ai-off', st).onclick = () => ai.disable();
     } else if (s.loading) {
       const pct = total ? Math.round(loaded / total * 100) : 0;
-      st.innerHTML = `<p><span class="dot busy"></span> Scarico e preparo i modelli… ${total ? `${fmtBytes(loaded)} di ${fmtBytes(total)}` : ''}</p><progress max="100" value="${pct}"></progress>
+      st.innerHTML = s.enabled
+        ? `<p><span class="dot busy"></span> Carico i modelli dalla memoria del telefono…</p><progress max="100" value="${pct}"></progress>
+        <p class="small muted">Niente download: sono già salvati, li sto solo preparando.</p>`
+        : `<p><span class="dot busy"></span> Scarico e preparo i modelli… ${total ? `${fmtBytes(loaded)} di ${fmtBytes(total)}` : ''}</p><progress max="100" value="${pct}"></progress>
         <p class="small muted">Solo la prima volta. Poi funziona anche offline.</p>`;
     } else {
       st.innerHTML = `${s.error ? `<p class="err">Non è andata: ${esc(s.error)}</p>` : ''}
