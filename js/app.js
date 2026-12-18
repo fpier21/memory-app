@@ -328,12 +328,15 @@ function viewHome(filter) {
   const nP = [...items.values()].filter(i => i.type === 'photo').length;
   setTitle('Memoria', `${items.size - nP} note · ${nP} foto`);
   view.innerHTML = `
-    <div class="chips">
-      <a href="#/" class="${f === 'tutto' ? 'on' : ''}">Tutto</a>
-      <a href="#/foto" class="${f === 'foto' ? 'on' : ''}">Foto</a>
-      <a href="#/note" class="${f === 'note' ? 'on' : ''}">Note</a>
-      ${topTags(9).filter(([t]) => t !== tags.PENDING).slice(0, 8).map(([t, n]) => `<a href="#/tag/${encodeURIComponent(t)}">#${esc(t)} <small>${n}</small></a>`).join('')}
+    <div class="viewbar">
+      <div class="seg" role="tablist">
+        <a href="#/" class="${f === 'tutto' ? 'on' : ''}">Tutto</a>
+        <a href="#/foto" class="${f === 'foto' ? 'on' : ''}">Foto</a>
+        <a href="#/note" class="${f === 'note' ? 'on' : ''}">Note</a>
+      </div>
+      ${items.size ? '<button class="textbtn" data-a="sel">Seleziona</button>' : ''}
     </div>`;
+  view.querySelector('[data-a=sel]')?.addEventListener('click', () => startSelect());
   if (!items.size) {
     view.insertAdjacentHTML('beforeend', `<div class="welcome">
       <h2>Benvenuto</h2>
@@ -350,11 +353,6 @@ function viewHome(filter) {
   view.appendChild(grid(list, { empty: f === 'foto' ? 'Nessuna foto ancora.' : 'Nessuna nota ancora.' }));
 }
 
-function topTags(n) {
-  const c = new Map();
-  for (const it of items.values()) for (const t of store.allTags(it)) c.set(t, (c.get(t) || 0) + 1);
-  return [...c.entries()].sort((a, b) => b[1] - a[1]).slice(0, n);
-}
 
 let tagFilter = '';
 function viewTag(tag) {
@@ -365,24 +363,31 @@ function viewTag(tag) {
   setTitle(tag === tags.PENDING ? 'In attesa' : '#' + tag, [nP ? `${nP} foto` : '', all.length - nP ? `${all.length - nP} note` : ''].filter(Boolean).join(' · ') || 'vuota');
   sel.ctx = { tag };
   view.innerHTML = `
-    <div class="chips filt">
-      <button data-t="" class="${!tagFilter ? 'on' : ''}">Tutto</button>
-      <button data-t="photo" class="${tagFilter === 'photo' ? 'on' : ''}">Foto</button>
-      <button data-t="note" class="${tagFilter === 'note' ? 'on' : ''}">Note</button>
-      <button class="act" data-a="sel">Seleziona</button>
-      ${tag === tags.PENDING ? '' : `<button class="act" data-a="ren">Rinomina</button>
-      <button class="act" data-a="drop">Elimina raccolta</button>`}
+    <div class="viewbar">
+      <div class="seg" role="tablist">
+        <button data-t="" class="${!tagFilter ? 'on' : ''}">Tutto</button>
+        <button data-t="photo" class="${tagFilter === 'photo' ? 'on' : ''}">Foto</button>
+        <button data-t="note" class="${tagFilter === 'note' ? 'on' : ''}">Note</button>
+      </div>
+      <button class="textbtn" data-a="sel">Seleziona</button>
+      ${tag === tags.PENDING ? '' : '<button class="iconbtn more" data-a="menu" aria-label="Altre azioni">⋯</button>'}
     </div>
     ${tag === tags.PENDING && all.length ? `<p class="pending-hint">Foto importate senza raccolta. Tieni premuto (o tocca <b>Seleziona</b>), scegli le foto e dai loro una raccolta: escono da qui da sole.</p>` : ''}`;
-  view.querySelector('.chips').addEventListener('click', async (e) => {
+  view.querySelector('.viewbar').addEventListener('click', async (e) => {
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.t !== undefined) { tagFilter = b.dataset.t; route(); return; }
     if (b.dataset.a === 'sel') startSelect();
-    if (b.dataset.a === 'ren') {
+    let a = b.dataset.a;
+    if (a === 'menu') {
+      a = await sheet(`<h3>#${esc(tag)}</h3>
+        <button class="big" data-v="ren">✎ Rinomina raccolta</button>
+        <button class="big danger" data-v="drop">Elimina raccolta<small>Foto e note restano, sparisce solo la raccolta</small></button>`);
+    }
+    if (a === 'ren') {
       const to = await askText('Rinomina raccolta', tag);
       if (to && tags.normTag(to) !== tag) { await tags.renameTag(tag, to); location.replace('#/tag/' + encodeURIComponent(tags.normTag(to))); }
     }
-    if (b.dataset.a === 'drop') {
+    if (a === 'drop') {
       if (!confirm(`Togliere #${tag} da ${all.length} element${all.length === 1 ? 'o' : 'i'}? Foto e note restano, sparisce solo la raccolta.`)) return;
       await tags.removeTag(all, tag); toast('Raccolta eliminata'); location.replace('#/raccolte');
     }
@@ -419,9 +424,9 @@ function viewCollections() {
   }).sort((a, b) => (b.t === tags.PENDING) - (a.t === tags.PENDING) || b.last - a.last);
   const untagged = [...items.values()].filter(i => i.type === 'photo' && !store.allTags(i).length);
   view.innerHTML = `
-    <div class="chips">
-      <button class="act" data-a="new">＋ Nuova raccolta</button>
-      <a href="#/grafo">⁂ Grafo dei collegamenti</a>
+    <div class="viewbar">
+      <button class="pillbtn primary" data-a="new">＋ Nuova raccolta</button>
+      <a class="textbtn" href="#/grafo">⁂ Grafo</a>
     </div>
     ${!groups.length ? `<div class="welcome"><h2>Nessuna raccolta</h2>
       <p>Una raccolta è un tag: aprila da una foto con <b>＋ Raccolta</b>, oppure tieni premuto su più foto per sceglierle insieme e aggiungerle tutte.</p>
@@ -448,7 +453,7 @@ function viewCollections() {
 function viewUntagged() {
   const list = sorted(i => i.type === 'photo' && !store.allTags(i).length);
   setTitle('Senza raccolta', `${list.length} foto`);
-  view.innerHTML = `<div class="chips"><button class="act" data-a="sel">Seleziona</button></div>`;
+  view.innerHTML = `<div class="viewbar"><span></span><button class="textbtn" data-a="sel">Seleziona</button></div>`;
   view.querySelector('[data-a=sel]').onclick = () => startSelect();
   view.appendChild(grid(list, { empty: 'Tutte le foto sono in almeno una raccolta.' }));
 }
@@ -461,8 +466,10 @@ function viewSearch(q) {
     <form class="searchbar" autocomplete="off">
       <input type="search" name="q" placeholder="es. scontrino ristorante, tramonto al mare…" value="${esc(q ?? lastQuery)}" enterkeyhint="search">
     </form>
-    <div class="chips filt">
-      <button data-t="" class="on">Tutto</button><button data-t="photo">Foto</button><button data-t="note">Note</button>
+    <div class="viewbar">
+      <div class="seg filt" role="tablist">
+        <button data-t="" class="on">Tutto</button><button data-t="photo">Foto</button><button data-t="note">Note</button>
+      </div>
     </div>
     <div class="aihint"></div>
     <div id="results"></div>`;
