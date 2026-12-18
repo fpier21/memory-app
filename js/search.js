@@ -13,6 +13,9 @@ function newIndex() {
     storeFields: [],
     processTerm: t => { const x = norm(t); return x.length > 1 ? x : null; },
     searchOptions: { boost: { title: 3, tags: 2 }, prefix: true, fuzzy: 0.2, combineWith: 'AND' },
+    // la pulizia automatica in sottofondo va in errore se l'indice cambia mentre lavora:
+    // la si sostituisce con una ricostruzione completa ogni tanto (vedi upsert)
+    autoVacuum: false,
   });
 }
 
@@ -25,10 +28,12 @@ export function rebuild() {
   ms.addAll([...items.values()].map(doc));
 }
 
+let rebuildT = null;
 export function upsert(it) {
   if (!ms) return rebuild();
   if (ms.has(it.id)) ms.discard(it.id);
   ms.add(doc(it));
+  if (ms.dirtCount > 300 && !rebuildT) rebuildT = setTimeout(() => { rebuildT = null; rebuild(); }, 2000);
 }
 
 export function drop(id) {

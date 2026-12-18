@@ -530,8 +530,18 @@ function viewMore() {
       out.innerHTML = `Fatto: <b>${r.notes}</b> note, <b>${r.photos}</b> foto.` +
         (r.skipped ? ` ${r.skipped} già presenti.` : '') + (r.trashed ? ` ${r.trashed} nel cestino ignorate.` : '') +
         (r.other ? ` ${r.other} allegati non immagine (es. audio) saltati.` : '') + (r.errors ? ` ${r.errors} errori.` : '');
-      if (!r.notes && !r.skipped) out.innerHTML += `<br>Non ho trovato note di Keep in “${esc(files.map(f => f.name).join(', '))}”. Serve lo zip di Takeout così com'è (non estratto); se Takeout ti ha dato un file .tgz, rifai l'esportazione scegliendo .zip.`;
-    } catch (err) { out.textContent = 'Errore: ' + err.message; }
+      if (!r.notes && !r.skipped) {
+        const d = r.diag;
+        out.innerHTML += `<br>Non ho trovato note di Keep in questo file. Serve lo zip di Takeout così com'è (non estratto).
+          <details class="diag" open><summary>Dettagli per capire il problema</summary><pre>${esc([
+            'File: ' + d.files.join('; '),
+            `Contenuto: ${d.entries} file (${d.json} .json, ${d.html} .html, ${d.images} immagini)`,
+            'Esempi: ' + (d.sample.join(', ') || '—'),
+            `Formato letto: ${d.format} · errori di lettura: ${d.parseErrors}`,
+            d.firstError ? 'Primo errore: ' + d.firstError : '',
+          ].filter(Boolean).join('\n'))}</pre></details>`;
+      }
+    } catch (err) { out.innerHTML = `Errore: ${esc(err.message)}<br><small class="muted">File: ${esc(files.map(f => `${f.name} (${f.type || 'tipo ?'}, ${Math.round(f.size / 1024)} kB)`).join(', '))}</small>`; }
   };
   $('#files', view).onchange = async (e) => {
     const out = $('.imp2-status', view);

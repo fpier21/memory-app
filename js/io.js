@@ -29,11 +29,13 @@ function mimeOf(name) {
 }
 
 // ---------------- Google Keep ----------------
-// Accetta lo zip di Google Takeout oppure i file .json (+ immagini) selezionati a mano.
-export async function importKeep(files, onProgress = () => { }) {
-  await persist();
-  const entries = []; // {path, getBlob, getText}
+// Accetta lo zip di Google Takeout (anche più zip insieme) oppure i file .json/.html + immagini.
+// Legge il formato JSON; se manca, ripiega sulle pagine HTML che Takeout mette accanto.
+
+async function readEntries(files, diag) {
+  const entries = [];
   for (const f of files) {
+    diag.files.push(`${f.name || '(senza nome)'} · ${f.type || 'tipo ?'} · ${Math.round((f.size || 0) / 1024)} kB`);
     if (await isZip(f)) {
       const zip = await JSZip.loadAsync(f);
       zip.forEach((path, e) => {
@@ -41,65 +43,155 @@ export async function importKeep(files, onProgress = () => { }) {
         entries.push({ path, getBlob: () => e.async('blob'), getText: () => e.async('string') });
       });
     } else {
-      entries.push({ path: f.name, getBlob: async () => f, getText: () => f.text() });
+      entries.push({ path: f.name || '', getBlob: async () => f, getText: () => f.text() });
     }
   }
-  let jsons = entries.filter(e => /\.json$/i.test(e.path) && /(^|\/)keep\//i.test(e.path));
-  if (!jsons.length) jsons = entries.filter(e => /\.json$/i.test(e.path));
+  return entries;
+}
+
+const usec = v => (v ? Math.round(Number(v) / 1000) : null);
+
+function fromJson(n) {
+  if (!n || typeof n !== 'object') return null;
+  if (n.textContent === undefined && n.listContent === undefined && n.title === undefined && n.attachments === undefined) return null;
+  return {
+    title: n.title || '',
+    text: n.textContent || '',
+    list: Array.isArray(n.listContent) ? n.listContent.map(l => ({ text: l.text || '', checked: !!l.isChecked })) : [],
+    links: (n.annotations || []).filter(a => a.url).map(a => ({ url: a.url, title: a.title || a.url })),
+    labels: (n.labels || []).map(l => l.name || '').filter(Boolean),
+    attachments: (n.attachments || []).map(a => ({ path: a.filePath || '', mime: a.mimetype || '' })),
+    created: usec(n.createdTimestampUsec) || usec(n.userEditedTimestampUsec),
+    updated: usec(n.userEditedTimestampUsec),
+    trashed: !!n.isTrashed, archived: !!n.isArchived, pinned: !!n.isPinned,
+  };
+}
+
+function textOfNode(el) {
+  if (!el) return '';
+  const c = el.cloneNode(true);
+  c.querySelectorAll('br').forEach(b => b.replaceWith('\n'));
+  c.querySelectorAll('p, div, li').forEach(b => b.append('\n'));
+  return c.textContent.replace(/\u00a0/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+function dateFromName(path) {
+  // es. 2026-08-12T23_20_42.512+02_00.html
+  const m = base(path).match(/^(\d{4}-\d\d-\d\dT\d\d)_(\d\d)_(\d\d)(\.\d+)?([+-]\d\d)_(\d\d)/);
+  return m ? Date.parse(`${m[1]}:${m[2]}:${m[3]}${m[4] || ''}${m[5]}:${m[6]}`) || null : null;
+}
+
+function fromHtml(html, path) {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const note = doc.querySelector('.note');
+  if (!note) return null;
+  const content = note.querySelector('.content');
+  const list = [...(content?.querySelectorAll('li.listitem') || [])].map(li => ({
+    text: textOfNode(li.querySelector('.text')) || textOfNode(li).replace(/^[☐☑✓✔]\s*/, ''),
+    checked: li.classList.contains('checked') || /[☑✓✔]/.test(li.querySelector('.bullet')?.textContent || ''),
+  }));
+  let text = '';
+  if (content) {
+    const c = content.cloneNode(true);
+    c.querySelectorAll('ul.list').forEach(u => u.remove());
+    text = textOfNode(c);
+  }
+  const when = dateFromName(path);
+  return {
+    title: textOfNode(note.querySelector('.title')),
+    text, list,
+    links: [...note.querySelectorAll('a.annotation, .chip.annotation a, a.chip')].filter(a => a.href && /^https?:/.test(a.getAttribute('href') || ''))
+      .map(a => ({ url: a.getAttribute('href'), title: textOfNode(a.querySelector('.annotation-text')) || a.getAttribute('href') })),
+    labels: [...note.querySelectorAll('.label-name')].map(x => x.textContent.trim()).filter(Boolean),
+    attachments: [...note.querySelectorAll('.attachments img, .attachments a')].map(x => ({ path: x.getAttribute('src') || x.getAttribute('href') || '', mime: '' })).filter(a => a.path && !a.path.startsWith('data:')),
+    created: when, updated: when,
+    trashed: note.classList.contains('trashed'), archived: !!note.querySelector('.archived'), pinned: false,
+  };
+}
+
+export async function importKeep(files, onProgress = () => { }) {
+  await persist();
+  const diag = { files: [], entries: 0, json: 0, html: 0, images: 0, parseErrors: 0, sample: [], format: '', firstError: '' };
+  const entries = await readEntries(files, diag);
+  diag.entries = entries.length;
+  diag.sample = entries.slice(0, 4).map(e => e.path);
+  const isJson = e => /\.json$/i.test(e.path);
+  const isHtml = e => /\.html?$/i.test(e.path);
+  diag.json = entries.filter(isJson).length;
+  diag.html = entries.filter(isHtml).length;
+  diag.images = entries.filter(e => IMG_EXT.test(e.path)).length;
+
+  const inKeep = e => /(^|\/)keep\//i.test(e.path);
+  let sources = entries.filter(e => isJson(e) && inKeep(e));
+  if (!sources.length) sources = entries.filter(e => isJson(e) && !/(^|\/)(labels|archive_browser)[^/]*$/i.test(e.path));
+  diag.format = 'json';
+
   const byBase = new Map(), byStem = new Map();
   for (const e of entries) { byBase.set(base(e.path).toLowerCase(), e); byStem.set(stem(e.path), e); }
-
   const already = new Set([...items.values()].map(i => i.keepId).filter(Boolean));
-  const res = { notes: 0, photos: 0, skipped: 0, trashed: 0, errors: 0, other: 0 };
-  let i = 0;
-  for (const je of jsons) {
-    i++;
-    onProgress(i, jsons.length);
-    let n;
-    try { n = JSON.parse(await je.getText()); } catch { res.errors++; continue; }
-    if (!n || (n.textContent === undefined && n.listContent === undefined && n.title === undefined)) continue;
-    if (n.isTrashed) { res.trashed++; continue; }
-    const keepId = 'keep:' + base(je.path);
-    if (already.has(keepId)) { res.skipped++; continue; }
+  const res = { notes: 0, photos: 0, skipped: 0, trashed: 0, errors: 0, other: 0, diag };
 
-    const created = n.createdTimestampUsec ? Math.round(n.createdTimestampUsec / 1000) : (n.userEditedTimestampUsec ? Math.round(n.userEditedTimestampUsec / 1000) : Date.now());
-    const updated = n.userEditedTimestampUsec ? Math.round(n.userEditedTimestampUsec / 1000) : created;
-    const parts = [];
-    if (n.textContent) parts.push(n.textContent.trim());
-    if (Array.isArray(n.listContent) && n.listContent.length) {
-      parts.push(n.listContent.map(l => `- [${l.isChecked ? 'x' : ' '}] ${(l.text || '').replace(/\n/g, ' ')}`).join('\n'));
-    }
-    if (Array.isArray(n.annotations)) {
-      for (const a of n.annotations) if (a.url) parts.push(`[${a.title || a.url}](${a.url})`);
-    }
-    const tags = (n.labels || []).map(l => (l.name || '').trim().toLowerCase().replace(/\s+/g, '-')).filter(Boolean);
-    if (n.isArchived) tags.push('archivio-keep');
-
-    const title = (n.title || '').trim();
-    const note = await createNote({ title, body: parts.join('\n\n'), tags, created, updated, source: 'keep', pinned: !!n.isPinned });
-    note.keepId = keepId;
-
-    const embeds = [];
-    for (const att of n.attachments || []) {
-      const p = att.filePath || '';
-      const e = byBase.get(base(p).toLowerCase()) || byStem.get(stem(p));
-      if (!e) continue;
-      const mime = att.mimetype || mimeOf(e.path);
-      if (!mime.startsWith('image/') && !IMG_EXT.test(e.path)) { res.other++; continue; }
+  const parsed = [];
+  for (const e of sources) {
+    try {
+      const txt = (await e.getText()).replace(/^\uFEFF/, '');
+      const n = fromJson(JSON.parse(txt));
+      if (n) parsed.push([e, n]);
+    } catch (err) { diag.parseErrors++; diag.firstError ||= `${base(e.path)}: ${err.message}`; }
+  }
+  // niente JSON utilizzabile: si usano le pagine HTML
+  if (!parsed.length) {
+    let htmls = entries.filter(e => isHtml(e) && inKeep(e));
+    if (!htmls.length) htmls = entries.filter(e => isHtml(e) && !/archive_browser/i.test(e.path));
+    diag.format = htmls.length ? 'html' : 'nessuno';
+    for (const e of htmls) {
       try {
-        const blob = await e.getBlob();
-        const file = new File([blob], base(e.path), { type: mime, lastModified: created });
-        const { item: ph, duplicate } = await addPhoto(file, { title: `${note.title} – foto ${embeds.length + 1}`, created, source: 'keep', tags });
-        if (!duplicate) res.photos++;
-        embeds.push(`![[${ph.title}]]`);
-      } catch (err) { console.error(err); res.errors++; }
+        const n = fromHtml(await e.getText(), e.path);
+        if (n) parsed.push([e, n]);
+      } catch (err) { diag.parseErrors++; diag.firstError ||= `${base(e.path)}: ${err.message}`; }
     }
-    const body = [parts.join('\n\n'), embeds.join('\n')].filter(Boolean).join('\n\n');
-    note.updated = updated;
-    await update(note, { body, keepId });
-    note.updated = updated;
-    await db.put('items', note);
-    res.notes++;
+  }
+
+  let i = 0;
+  for (const [src, n] of parsed) {
+    onProgress(++i, parsed.length);
+    if (n.trashed) { res.trashed++; continue; }
+    const keepId = 'keep:' + stem(src.path);
+    if (already.has(keepId) || already.has('keep:' + base(src.path))) { res.skipped++; continue; }
+    try {
+      const created = n.created || Date.now();
+      const updated = n.updated || created;
+      const parts = [];
+      if (n.text.trim()) parts.push(n.text.trim());
+      if (n.list.length) parts.push(n.list.map(l => `- [${l.checked ? 'x' : ' '}] ${l.text.replace(/\n/g, ' ')}`).join('\n'));
+      for (const a of n.links) parts.push(`[${a.title}](${a.url})`);
+      const tags = n.labels.map(l => l.trim().toLowerCase().replace(/\s+/g, '-')).filter(Boolean);
+      if (n.archived) tags.push('archivio-keep');
+
+      const note = await createNote({ title: n.title.trim(), body: parts.join('\n\n'), tags, created, updated, source: 'keep', pinned: n.pinned });
+      const embeds = [];
+      for (const att of n.attachments) {
+        const e = byBase.get(base(att.path).toLowerCase()) || byStem.get(stem(att.path));
+        if (!e) continue;
+        const mime = att.mime || mimeOf(e.path);
+        if (!mime.startsWith('image/') && !IMG_EXT.test(e.path)) { res.other++; continue; }
+        try {
+          const blob = await e.getBlob();
+          const file = new File([blob], base(e.path), { type: mime, lastModified: created });
+          const { item: ph, duplicate } = await addPhoto(file, { title: `${note.title} – foto ${embeds.length + 1}`, created, source: 'keep', tags });
+          if (!duplicate) res.photos++;
+          embeds.push(`![[${ph.title}]]`);
+        } catch (err) { console.error(err); res.errors++; }
+      }
+      const body = [parts.join('\n\n'), embeds.join('\n')].filter(Boolean).join('\n\n');
+      await update(note, { body, keepId });
+      note.updated = updated;
+      await db.put('items', note);
+      res.notes++;
+    } catch (err) {
+      console.error(err); res.errors++;
+      diag.firstError ||= String(err.message || err);
+    }
   }
   return res;
 }
