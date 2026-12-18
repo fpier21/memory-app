@@ -2,6 +2,7 @@
 import { MiniSearch } from '../vendor/libs.js';
 import * as db from './db.js';
 import { items, allTags } from './store.js';
+import { HUB, HUB_ALPHA } from './hub-siglip2.js';
 
 const norm = s => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
@@ -93,11 +94,16 @@ export function forgetItem(id) { vecs.txt.delete(id); vecs.img.delete(id); drop(
 
 function dot(a, b) { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; }
 
+// Per le foto il punteggio è corretto per le immagini "hub" (vedi hub-siglip2.js):
+// s' = s − α·(somiglianza dell'immagine a frasi generiche). Il punteggio grezzo resta in [2].
 function rank(kind, q, k = 40, exclude = null) {
   const out = [];
-  for (const [id, e] of vecs[kind]) {
+  const hubQ = kind === 'img' && q.length === HUB.length;
+  const store = vecs[kind === 'imgimg' ? 'img' : kind];
+  for (const [id, e] of store) {
     if (id === exclude || !items.has(id)) continue;
-    out.push([id, dot(q, e.v)]);
+    const raw = dot(q, e.v);
+    out.push([id, hubQ ? raw - HUB_ALPHA * dot(HUB, e.v) : raw, raw]);
   }
   out.sort((a, b) => b[1] - a[1]);
   return k ? out.slice(0, k) : out;
@@ -114,7 +120,7 @@ function gate(all, { z, minAbs, smallAbs, rel, max = 30 }) {
   const mean = all.reduce((a, [, s]) => a + s, 0) / n;
   const std = Math.sqrt(all.reduce((a, [, s]) => a + (s - mean) ** 2, 0) / n) || 1e-6;
   const best = all[0][1];
-  return all.filter(([, s]) => s >= best - rel && (n < 20 ? s >= smallAbs : (s >= minAbs && (s - mean) / std >= z))).slice(0, max);
+  return all.filter(([, s, raw = s]) => s >= best - rel && (n < 20 ? raw >= smallAbs : (raw >= minAbs && (s - mean) / std >= z))).slice(0, max);
 }
 
 // Soglie misurate con i modelli veri (dicembre 2026) su 249 note reali e 29 foto di prova:
@@ -183,7 +189,7 @@ function weakMatches(all, exclude) {
   const mean = all.reduce((a, [, s]) => a + s, 0) / n;
   const std = Math.sqrt(all.reduce((a, [, s]) => a + (s - mean) ** 2, 0) / n) || 1e-6;
   return all.slice(0, 4)
-    .filter(([id, s]) => !exclude.has(id) && s >= 0.07 && (n < 20 || (s - mean) / std >= 1.8))
+    .filter(([id, s, raw = s]) => !exclude.has(id) && raw >= 0.065 && (n < 20 || (s - mean) / std >= 1.8))
     .map(([id]) => id);
 }
 
@@ -205,7 +211,7 @@ export function similar(item, k = 8) {
     const e = vecs[kind].get(item.id);
     if (!e) return;
     // anche qui solo ciò che è davvero vicino
-    const all = rank(kind, e.v, 0, item.id);
+    const all = rank(kind === 'img' ? 'imgimg' : kind, e.v, 0, item.id);
     const g = kind === 'txt' ? { z: 3.0, minAbs: 0.80, smallAbs: 0.88, rel: 0.08, max: 12 } : { z: 2.5, minAbs: 0.5, smallAbs: 0.75, rel: 0.2, max: 12 };
     gate(all, g).forEach(([id], i) => score.set(id, (score.get(id) || 0) + w / (10 + i)));
   };

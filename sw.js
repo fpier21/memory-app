@@ -2,14 +2,14 @@
 import { put } from './js/db.js';
 
 // VERSION cambia a ogni modifica dell'app (lo aggiorna dev/bump-version.py).
-const VERSION = 'c4b5f593f7';
+const VERSION = 'b5f457cbed';
 const SHELL = `memoria-shell-${VERSION}`;
 // Le librerie pesanti hanno una cache a parte: cambia solo se cambiano loro.
 const VENDOR = 'memoria-vendor-1';
 const SHELL_FILES = [
   './', './index.html', './manifest.webmanifest', './css/app.css',
   './js/app.js', './js/db.js', './js/store.js', './js/search.js', './js/ai.js', './js/ai-worker.js',
-  './js/io.js', './js/render.js', './js/graph.js', './js/dict-it-en.js',
+  './js/io.js', './js/render.js', './js/graph.js', './js/dict-it-en.js', './js/hub-siglip2.js',
   './vendor/libs.js', './vendor/ai.js',
   './icons/icon-192.png', './icons/icon-512.png', './icons/maskable-512.png',
 ];
