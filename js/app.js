@@ -6,6 +6,7 @@ import * as ai from './ai.js';
 import * as io from './io.js';
 import { renderMarkdown, plain } from './render.js';
 import { mountGraph } from './graph.js';
+import * as tags from './tags.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const view = $('#view');
@@ -47,18 +48,237 @@ function whyBadge(why) {
 
 function card(it, why) {
   if (it.type === 'photo') {
-    return `<a class="card photo" href="#/i/${it.id}">${whyBadge(why)}
+    return `<a class="card photo${sel.ids.has(it.id) ? ' selected' : ''}" data-id="${it.id}" href="#/i/${it.id}">${whyBadge(why)}
       <img data-thumb="${esc(it.thumbKey || it.blobKey)}" alt="${esc(it.title)}" style="aspect-ratio:${it.width || 4}/${it.height || 3}">
       ${it.body ? `<div class="cap">${esc(plain(it.body, 80))}</div>` : ''}
     </a>`;
   }
   const tags = store.allTags(it).slice(0, 3);
-  return `<a class="card note" href="#/i/${it.id}">${whyBadge(why)}
+  return `<a class="card note${sel.ids.has(it.id) ? ' selected' : ''}" data-id="${it.id}" href="#/i/${it.id}">${whyBadge(why)}
     ${it.pinned ? '<span class="pin" title="Fissata">●</span>' : ''}
     <h3>${esc(it.title)}</h3>
     <p>${esc(preview(it))}</p>
     ${tags.length ? `<div class="tags">${tags.map(t => `<span>#${esc(t)}</span>`).join('')}</div>` : ''}
   </a>`;
+}
+
+
+// ---------------- selezione multipla ----------------
+// Tieni premuto su una foto o nota (o tocca "Seleziona") per sceglierne più di una,
+// poi aggiungile a una raccolta, toglile o eliminale in un colpo solo.
+const sel = { on: false, ids: new Set(), ctx: null };
+
+function selBar() {
+  let bar = $('#selbar');
+  if (!sel.on) { bar?.remove(); document.body.classList.remove('selecting'); return; }
+  document.body.classList.add('selecting');
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.id = 'selbar';
+    document.body.appendChild(bar);
+  }
+  const n = sel.ids.size;
+  bar.innerHTML = `
+    <button class="x" data-a="cancel" aria-label="Annulla">✕</button>
+    <span class="n">${n ? (n === 1 ? '1 selezionata' : `${n} selezionate`) : 'Tocca per selezionare'}</span>
+    <button data-a="all">Tutte</button>
+    ${sel.ctx?.newTag ? `<button data-a="tagnew" class="primary" ${n ? '' : 'disabled'}>＋ In #${esc(sel.ctx.newTag)}</button>` : `<button data-a="tag" ${n ? '' : 'disabled'}>＋ Raccolta</button>`}
+    ${sel.ctx?.tag ? `<button data-a="untag" ${n ? '' : 'disabled'}>Togli</button>` : ''}
+    <button data-a="del" class="danger" ${n ? '' : 'disabled'}>Elimina</button>`;
+  bar.onclick = async (e) => {
+    const a = e.target.closest('button')?.dataset.a;
+    if (!a) return;
+    const chosen = [...sel.ids].map(id => items.get(id)).filter(Boolean);
+    if (a === 'cancel') return endSelect();
+    if (a === 'all') {
+      view.querySelectorAll('.card[data-id]').forEach(c => { sel.ids.add(c.dataset.id); c.classList.add('selected'); });
+      return selBar();
+    }
+    if (a === 'tag') {
+      const t = await pickTag({ title: `Aggiungi ${chosen.length === 1 ? '1 elemento' : `${chosen.length} elementi`} a una raccolta` });
+      if (!t) return;
+      const k = await tags.addTag(chosen, t);
+      toast(`${k ? k : 'Nessun'} element${k === 1 ? 'o aggiunto' : 'i aggiunti'} a #${tags.normTag(t)}`);
+      endSelect();
+    }
+    if (a === 'tagnew') {
+      const t = sel.ctx.newTag;
+      await tags.addTag(chosen, t);
+      endSelect();
+      location.hash = '#/tag/' + encodeURIComponent(t);
+      return;
+    }
+    if (a === 'untag') {
+      const k = await tags.removeTag(chosen, sel.ctx.tag);
+      toast(`${k} tolt${k === 1 ? 'o' : 'i'} da #${sel.ctx.tag}`);
+      endSelect();
+    }
+    if (a === 'del') {
+      if (!confirm(`Eliminare ${chosen.length === 1 ? 'questo elemento' : `questi ${chosen.length} elementi`}? Non si può annullare.`)) return;
+      for (const it of chosen) await store.remove(it);
+      toast(`${chosen.length} eliminat${chosen.length === 1 ? 'o' : 'i'}`);
+      endSelect();
+    }
+  };
+}
+
+function startSelect(firstId = null) {
+  sel.on = true;
+  if (firstId) sel.ids.add(firstId);
+  view.querySelectorAll('.card[data-id]').forEach(c => c.classList.toggle('selected', sel.ids.has(c.dataset.id)));
+  selBar();
+}
+
+function endSelect() {
+  sel.on = false; sel.ids.clear();
+  if (sel.ctx?.newTag) sel.ctx = null;
+  view.querySelectorAll('.card.selected').forEach(c => c.classList.remove('selected'));
+  selBar();
+}
+
+// tocco = apri (o seleziona, in modalità selezione); pressione lunga = inizia a selezionare
+(() => {
+  let timer = null, startXY = null, longFired = false;
+  view.addEventListener('pointerdown', (e) => {
+    const c = e.target.closest('.card[data-id]');
+    if (!c) return;
+    longFired = false;
+    startXY = [e.clientX, e.clientY];
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      longFired = true;
+      if (!sel.on) startSelect(c.dataset.id);
+      else { sel.ids.add(c.dataset.id); c.classList.add('selected'); selBar(); }
+      navigator.vibrate?.(15);
+    }, 480);
+  });
+  const cancel = (e) => {
+    if (!timer) return;
+    if (e.type === 'pointermove' && startXY && Math.hypot(e.clientX - startXY[0], e.clientY - startXY[1]) < 10) return;
+    clearTimeout(timer); timer = null;
+  };
+  view.addEventListener('pointermove', cancel);
+  view.addEventListener('pointerup', cancel);
+  view.addEventListener('pointercancel', cancel);
+  view.addEventListener('contextmenu', (e) => { if (e.target.closest('.card[data-id]')) e.preventDefault(); });
+  view.addEventListener('click', (e) => {
+    const c = e.target.closest('.card[data-id]');
+    if (!c) return;
+    if (longFired) { e.preventDefault(); longFired = false; return; }
+    if (!sel.on) return;
+    e.preventDefault();
+    const id = c.dataset.id;
+    sel.ids.has(id) ? sel.ids.delete(id) : sel.ids.add(id);
+    c.classList.toggle('selected', sel.ids.has(id));
+    selBar();
+  });
+})();
+
+// ---------------- scelta di un tag ----------------
+function pickTag({ title = 'Scegli una raccolta', exclude = [] } = {}) {
+  return sheet(`
+    <h3>${esc(title)}</h3>
+    <input type="text" class="tagq" placeholder="Nome della raccolta (es. quadri, viaggio-parigi)" autocomplete="off" autocapitalize="none" enterkeyhint="done">
+    <div class="taglist"></div>`,
+    (el) => {
+      const q = $('.tagq', el), list = $('.taglist', el);
+      const paint = () => {
+        const v = tags.normTag(q.value);
+        const sug = tags.suggestTags(q.value, exclude).slice(0, 30);
+        list.innerHTML =
+          (v && !sug.some(x => x.tag === v) ? `<button class="primary" data-v="${esc(v)}">＋ Crea “${esc(v)}”</button>` : '') +
+          sug.map(x => `<button data-v="${esc(x.tag)}"><span>#${esc(x.tag)}</span><small>${x.count}</small></button>`).join('') +
+          (!v && !sug.length ? '<p class="muted small">Scrivi il nome della prima raccolta.</p>' : '');
+      };
+      q.addEventListener('input', paint);
+      q.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && tags.normTag(q.value)) { e.preventDefault(); list.querySelector('button')?.click(); }
+      });
+      paint();
+      setTimeout(() => q.focus(), 120);
+    });
+}
+
+// Scelta di una o più raccolte per foto appena importate. Senza scelta → "In attesa".
+function pickTags({ title, subtitle = '' } = {}) {
+  const chosen = new Set();
+  return sheet(`
+    <h3>${esc(title)}</h3>
+    ${subtitle ? `<p class="small muted">${esc(subtitle)}</p>` : ''}
+    <div class="chosen"></div>
+    <input type="text" class="tagq" placeholder="Raccolta: scrivi o scegli (es. quadri)" autocomplete="off" autocapitalize="none" enterkeyhint="done">
+    <div class="taglist"></div>
+    <button class="primary" data-v="__done" disabled>Salva nelle raccolte</button>
+    <button data-v="__pending">Lascia in attesa</button>`,
+    (el) => {
+      const q = $('.tagq', el), list = $('.taglist', el), box = $('.chosen', el), done = $('[data-v=__done]', el);
+      const sync = () => {
+        box.innerHTML = [...chosen].map(t => `<span class="tchip"><a>#${esc(t)}</a><button data-un="${esc(t)}">×</button></span>`).join('');
+        done.disabled = !chosen.size;
+        done.dataset.v = chosen.size ? '__done:' + [...chosen].join('|') : '__done';
+        done.textContent = chosen.size ? `Salva in ${[...chosen].map(t => '#' + t).join(', ')}` : 'Salva nelle raccolte';
+      };
+      const paint = () => {
+        const v = tags.normTag(q.value);
+        const sug = tags.suggestTags(q.value, [...chosen, tags.PENDING]).slice(0, 20);
+        list.innerHTML =
+          (v && v !== tags.PENDING && !sug.some(x => x.tag === v) && !chosen.has(v) ? `<button class="add" data-add="${esc(v)}">＋ Nuova raccolta “${esc(v)}”</button>` : '') +
+          sug.map(x => `<button class="add" data-add="${esc(x.tag)}"><span>#${esc(x.tag)}</span><small>${x.count}</small></button>`).join('');
+      };
+      el.addEventListener('click', (e) => {
+        const a = e.target.closest('[data-add]'), u = e.target.closest('[data-un]');
+        if (a) { e.stopPropagation(); chosen.add(a.dataset.add); q.value = ''; sync(); paint(); q.focus(); }
+        if (u) { e.stopPropagation(); chosen.delete(u.dataset.un); sync(); paint(); }
+      }, true);
+      q.addEventListener('input', paint);
+      q.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        const v = tags.normTag(q.value);
+        if (v && v !== tags.PENDING) { chosen.add(v); q.value = ''; sync(); paint(); }
+        else if (chosen.size) done.click();
+      });
+      sync(); paint();
+    }).then(v => (v && v.startsWith('__done:') ? v.slice(7).split('|') : []));
+}
+
+// Dopo un import: si chiede la raccolta; se non la si dà, le foto vanno "In attesa".
+async function fileNewPhotos(newOnes) {
+  if (!newOnes.length) return null;
+  const n = newOnes.length;
+  const chosen = await pickTags({
+    title: n === 1 ? 'In quale raccolta la metto?' : `In quale raccolta metto queste ${n} foto?`,
+    subtitle: 'Puoi sceglierne più di una. Se salti, restano in "In attesa" finché non le sistemi.',
+  });
+  if (chosen.length) {
+    for (const t of chosen) await tags.addTag(newOnes, t);
+    toast(`${n === 1 ? 'Foto salvata' : `${n} foto salvate`} in ${chosen.map(t => '#' + t).join(', ')}`);
+    return chosen[0];
+  }
+  await tags.addTag(newOnes, tags.PENDING);
+  toast(`${n === 1 ? 'Foto messa' : `${n} foto messe`} in attesa di una raccolta`);
+  return tags.PENDING;
+}
+
+function askText(title, value = '') {
+  return sheet(`
+    <h3>${esc(title)}</h3>
+    <input type="text" class="askq" value="${esc(value)}" autocomplete="off" autocapitalize="none" enterkeyhint="done">
+    <button class="primary" data-v="__ok">Salva</button>`,
+    (el) => {
+      const q = $('.askq', el), ok = $('[data-v=__ok]', el);
+      // il valore scritto viaggia nel data-v del pulsante
+      const sync = () => { ok.dataset.v = q.value.trim() || ''; };
+      q.addEventListener('input', sync);
+      q.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); sync(); ok.click(); } });
+      sync();
+      setTimeout(() => { q.focus(); q.select(); }, 120);
+    });
+}
+
+function tagRow(it) {
+  const t = store.allTags(it);
+  return `<div class="tagrow">${t.map(x => `<span class="tchip${x === tags.PENDING ? ' pend' : ''}"><a href="#/tag/${encodeURIComponent(x)}">${x === tags.PENDING ? 'In attesa' : '#' + esc(x)}</a><button data-rm="${esc(x)}" aria-label="Togli ${esc(x)}">×</button></span>`).join('')}<button class="tadd">＋ Raccolta</button></div>`;
 }
 
 // Anteprima senza ripetere il titolo quando la nota inizia proprio con quello.
@@ -112,7 +332,7 @@ function viewHome(filter) {
       <a href="#/" class="${f === 'tutto' ? 'on' : ''}">Tutto</a>
       <a href="#/foto" class="${f === 'foto' ? 'on' : ''}">Foto</a>
       <a href="#/note" class="${f === 'note' ? 'on' : ''}">Note</a>
-      ${topTags(8).map(([t, n]) => `<a href="#/tag/${encodeURIComponent(t)}">#${esc(t)} <small>${n}</small></a>`).join('')}
+      ${topTags(9).filter(([t]) => t !== tags.PENDING).slice(0, 8).map(([t, n]) => `<a href="#/tag/${encodeURIComponent(t)}">#${esc(t)} <small>${n}</small></a>`).join('')}
     </div>`;
   if (!items.size) {
     view.insertAdjacentHTML('beforeend', `<div class="welcome">
@@ -125,6 +345,8 @@ function viewHome(filter) {
       </ul></div>`);
     return;
   }
+  const pend = tags.withTag(tags.PENDING).length;
+  if (pend) view.insertAdjacentHTML('beforeend', `<a class="pending-banner" href="#/tag/${tags.PENDING}"><b>${pend} foto in attesa</b> di una raccolta · Sistemale →</a>`);
   view.appendChild(grid(list, { empty: f === 'foto' ? 'Nessuna foto ancora.' : 'Nessuna nota ancora.' }));
 }
 
@@ -134,12 +356,103 @@ function topTags(n) {
   return [...c.entries()].sort((a, b) => b[1] - a[1]).slice(0, n);
 }
 
+let tagFilter = '';
 function viewTag(tag) {
-  const list = sorted(it => store.allTags(it).includes(tag));
-  setTitle('#' + tag, `${list.length} elementi`);
-  view.innerHTML = `<div class="chips"><a href="#/">← Tutto</a></div>`;
-  view.appendChild(grid(list));
+  tag = tags.normTag(tag);
+  const all = sorted(it => store.allTags(it).includes(tag));
+  const nP = all.filter(i => i.type === 'photo').length;
+  const list = all.filter(it => !tagFilter || it.type === tagFilter);
+  setTitle(tag === tags.PENDING ? 'In attesa' : '#' + tag, [nP ? `${nP} foto` : '', all.length - nP ? `${all.length - nP} note` : ''].filter(Boolean).join(' · ') || 'vuota');
+  sel.ctx = { tag };
+  view.innerHTML = `
+    <div class="chips filt">
+      <button data-t="" class="${!tagFilter ? 'on' : ''}">Tutto</button>
+      <button data-t="photo" class="${tagFilter === 'photo' ? 'on' : ''}">Foto</button>
+      <button data-t="note" class="${tagFilter === 'note' ? 'on' : ''}">Note</button>
+      <button class="act" data-a="sel">Seleziona</button>
+      ${tag === tags.PENDING ? '' : `<button class="act" data-a="ren">Rinomina</button>
+      <button class="act" data-a="drop">Elimina raccolta</button>`}
+    </div>
+    ${tag === tags.PENDING && all.length ? `<p class="pending-hint">Foto importate senza raccolta. Tieni premuto (o tocca <b>Seleziona</b>), scegli le foto e dai loro una raccolta: escono da qui da sole.</p>` : ''}`;
+  view.querySelector('.chips').addEventListener('click', async (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.t !== undefined) { tagFilter = b.dataset.t; route(); return; }
+    if (b.dataset.a === 'sel') startSelect();
+    if (b.dataset.a === 'ren') {
+      const to = await askText('Rinomina raccolta', tag);
+      if (to && tags.normTag(to) !== tag) { await tags.renameTag(tag, to); location.replace('#/tag/' + encodeURIComponent(tags.normTag(to))); }
+    }
+    if (b.dataset.a === 'drop') {
+      if (!confirm(`Togliere #${tag} da ${all.length} element${all.length === 1 ? 'o' : 'i'}? Foto e note restano, sparisce solo la raccolta.`)) return;
+      await tags.removeTag(all, tag); toast('Raccolta eliminata'); location.replace('#/raccolte');
+    }
+  });
+  view.appendChild(grid(list, { empty: 'Nessun elemento in questa raccolta.' }));
+  // foto che potrebbero stare in questa raccolta (in base a quelle che ci sono già)
+  const sug = nP ? tags.suggestForTag(tag, 12) : [];
+  if (sug.length) {
+    const box = document.createElement('section');
+    box.className = 'suggest-box';
+    box.innerHTML = `<h4>Potrebbero stare in questa raccolta</h4>
+      <div class="mini">${sug.map(it => `<div class="m photo sug" data-id="${it.id}"><a href="#/i/${it.id}"><img data-thumb="${esc(it.thumbKey || it.blobKey)}" alt=""></a><button data-add="${it.id}">＋ Aggiungi</button></div>`).join('')}</div>
+      <button class="btn" data-addall="1">Aggiungi tutte (${sug.length})</button>`;
+    box.addEventListener('click', async (e) => {
+      const one = e.target.closest('[data-add]'), allB = e.target.closest('[data-addall]');
+      if (one) { await tags.addTag([items.get(one.dataset.add)], tag); toast(`Aggiunta a #${tag}`); }
+      if (allB) { await tags.addTag(sug, tag); toast(`${sug.length} foto aggiunte a #${tag}`); }
+    });
+    view.appendChild(box);
+    hydrate(box);
+  }
+  return () => { sel.ctx = null; };
 }
+
+// ---------- raccolte (i tag come cartelle) ----------
+function viewCollections() {
+  setTitle('Raccolte', 'i tuoi tag, come cartelle');
+  const counts = tags.tagCounts();
+  const groups = [...counts.keys()].map(t => {
+    const its = sorted(it => store.allTags(it).includes(t));
+    const cover = its.find(i => i.type === 'photo');
+    const last = Math.max(...its.map(i => i.updated || i.created || 0));
+    return { t, its, cover, last, nP: its.filter(i => i.type === 'photo').length };
+  }).sort((a, b) => (b.t === tags.PENDING) - (a.t === tags.PENDING) || b.last - a.last);
+  const untagged = [...items.values()].filter(i => i.type === 'photo' && !store.allTags(i).length);
+  view.innerHTML = `
+    <div class="chips">
+      <button class="act" data-a="new">＋ Nuova raccolta</button>
+      <a href="#/grafo">⁂ Grafo dei collegamenti</a>
+    </div>
+    ${!groups.length ? `<div class="welcome"><h2>Nessuna raccolta</h2>
+      <p>Una raccolta è un tag: aprila da una foto con <b>＋ Raccolta</b>, oppure tieni premuto su più foto per sceglierle insieme e aggiungerle tutte.</p>
+      <p class="small muted">A differenza delle cartelle, una foto può stare in più raccolte.</p></div>` : ''}
+    <div class="albums">
+      ${groups.map(g => `<a class="album${g.t === tags.PENDING ? ' pending' : ''}" href="#/tag/${encodeURIComponent(g.t)}">
+        <div class="cover">${g.cover ? `<img data-thumb="${esc(g.cover.thumbKey || g.cover.blobKey)}" alt="">` : `<span class="noteicon">✎</span>`}</div>
+        <b>${esc(tags.tagLabel(g.t))}</b><small>${[g.nP ? `${g.nP} foto` : '', g.its.length - g.nP ? `${g.its.length - g.nP} note` : ''].filter(Boolean).join(' · ')}</small></a>`).join('')}
+      ${untagged.length ? `<a class="album untagged" href="#/senza-raccolta">
+        <div class="cover">${untagged[0] ? `<img data-thumb="${esc(untagged[0].thumbKey || untagged[0].blobKey)}" alt="">` : ''}</div>
+        <b>Senza raccolta</b><small>${untagged.length} foto da sistemare</small></a>` : ''}
+    </div>`;
+  hydrate(view);
+  view.querySelector('[data-a=new]').onclick = async () => {
+    const t = await pickTag({ title: 'Nuova raccolta' });
+    if (!t) return;
+    toast('Ora scegli le foto da mettere nella raccolta');
+    pendingNewTag = tags.normTag(t);
+    location.hash = '#/foto';
+  };
+}
+
+// Foto senza alcun tag: comode da sistemare a gruppi
+function viewUntagged() {
+  const list = sorted(i => i.type === 'photo' && !store.allTags(i).length);
+  setTitle('Senza raccolta', `${list.length} foto`);
+  view.innerHTML = `<div class="chips"><button class="act" data-a="sel">Seleziona</button></div>`;
+  view.querySelector('[data-a=sel]').onclick = () => startSelect();
+  view.appendChild(grid(list, { empty: 'Tutte le foto sono in almeno una raccolta.' }));
+}
+let pendingNewTag = null;
 
 let lastQuery = '';
 function viewSearch(q) {
@@ -221,6 +534,7 @@ function viewItem(id, { edit = false } = {}) {
     <article class="detail ${isPhoto ? 'is-photo' : 'is-note'}">
       ${isPhoto ? `<div class="hero"><img id="heroimg" alt=""></div>` : ''}
       <input class="ttl" value="${esc(it.title)}" aria-label="Titolo" spellcheck="true">
+      <div class="tagwrap">${tagRow(it)}</div>
       <div class="toolbar">
         <button class="mode">${edit ? 'Fine' : 'Modifica'}</button>
         ${isPhoto ? '<button class="link">Collega a nota</button>' : '<button class="pinbtn">' + (it.pinned ? 'Sblocca' : 'Fissa') + '</button>'}
@@ -313,9 +627,23 @@ function viewItem(id, { edit = false } = {}) {
   $('.link', view)?.addEventListener('click', () => linkPhotoToNote(it));
   $('.ocrtoggle', view)?.addEventListener('click', e => e.currentTarget.parentElement.classList.toggle('open'));
 
+  // tag della scheda: tocca × per togliere, ＋ per aggiungere
+  const tagwrap = $('.tagwrap', view);
+  tagwrap.addEventListener('click', async (e) => {
+    const rm = e.target.closest('[data-rm]');
+    if (rm) { await tags.removeTag([it], rm.dataset.rm); if (ta.value !== it.body) ta.value = it.body || ''; return; }
+    if (e.target.closest('.tadd')) {
+      const t = await pickTag({ title: 'Aggiungi a una raccolta', exclude: store.allTags(it) });
+      if (t) await tags.addTag([it], t);
+    }
+  });
+
   renderRelations(it);
   let relT;
-  const off = store.onChange(() => { clearTimeout(relT); relT = setTimeout(() => renderRelations(it), 300); });
+  const off = store.onChange((k, x) => {
+    if (x && x.id === it.id) tagwrap.innerHTML = tagRow(it);
+    clearTimeout(relT); relT = setTimeout(() => renderRelations(it), 300);
+  });
   return async () => { off(); clearTimeout(relT); clearTimeout(saveT); if (items.has(it.id)) await flush(); };
 }
 
@@ -614,8 +942,9 @@ async function addMenu() {
   const v = await sheet(`
     <h3>Aggiungi</h3>
     <button class="primary big" data-v="note">✎ Nuova nota</button>
-    <button class="big" data-v="gallery">▣ Foto dalla galleria</button>
-    <button class="big" data-v="camera">◉ Scatta una foto</button>`);
+    <button class="big" data-v="gallery">▣ Importa foto dalla galleria<small>Scegline quante vuoi; per un album intero vedi sotto</small></button>
+    <button class="big" data-v="camera">◉ Scatta una foto</button>
+    <p class="small muted">Album intero: nella Galleria apri l'album, <b>Seleziona tutto → Condividi → Memoria</b>.</p>`);
   if (v === 'note') {
     const n = await store.createNote({ title: '' });
     location.hash = `#/i/${n.id}/edit`;
@@ -632,30 +961,36 @@ async function addFiles(files) {
   if (!files.length) return;
   io.persist();
   let added = 0, dup = 0, last = null;
+  const newOnes = [];
   for (const [i, f] of files.entries()) {
     if (files.length > 1) toast(`Aggiungo ${i + 1}/${files.length}…`, 10000);
     try {
       const { item, duplicate } = await store.addPhoto(f, { source: 'app' });
       duplicate ? dup++ : added++;
+      if (!duplicate) newOnes.push(item);
       last = item;
     } catch (e) { console.error(e); }
   }
   const msg = [];
   if (added) msg.push(added === 1 ? '1 foto aggiunta' : `${added} foto aggiunte`);
   if (dup) msg.push(dup === 1 ? (added ? '1 era già presente' : 'Questa foto c\'era già') : `${dup} erano già presenti`);
-  toast(msg.join(', ') || 'Nessuna foto aggiunta');
-  if (files.length === 1 && last) location.hash = `#/i/${last.id}`;
+  if (!newOnes.length) { toast(msg.join(', ') || 'Nessuna foto aggiunta'); if (last) location.hash = `#/i/${last.id}`; return; }
+  if (dup) toast(msg.join(', '));
+  const where = await fileNewPhotos(newOnes);
+  if (newOnes.length === 1) location.hash = `#/i/${newOnes[0].id}`;
+  else location.hash = '#/tag/' + encodeURIComponent(where);
 }
 
 // ---------- router ----------
 async function route() {
   if (cleanup) { const c = cleanup; cleanup = null; try { await c(); } catch (e) { console.error(e); } }
+  if (sel.on) endSelect();
   const h = decodeURIComponent(location.hash.slice(1) || '/');
   const parts = h.split('/').filter(Boolean);
   view.innerHTML = '';
   window.scrollTo(0, 0);
-  document.querySelectorAll('nav a[data-r]').forEach(a => a.classList.toggle('on', a.dataset.r === (parts[0] || 'home') || (a.dataset.r === 'home' && ['foto', 'note', 'tag'].includes(parts[0]))));
-  $('#back').hidden = !['i', 'tag', 'crea'].includes(parts[0]);
+  document.querySelectorAll('nav a[data-r]').forEach(a => a.classList.toggle('on', a.dataset.r === (parts[0] || 'home') || (a.dataset.r === 'home' && ['foto', 'note'].includes(parts[0])) || (a.dataset.r === 'raccolte' && ['tag', 'senza-raccolta', 'grafo'].includes(parts[0]))));
+  $('#back').hidden = !['i', 'tag', 'crea', 'senza-raccolta', 'grafo'].includes(parts[0]);
   let r;
   switch (parts[0]) {
     case undefined: r = viewHome('tutto'); break;
@@ -670,13 +1005,21 @@ async function route() {
       location.replace(`#/i/${n.id}${ex ? '' : '/edit'}`);
       return;
     }
+    case 'raccolte': r = viewCollections(); break;
+    case 'senza-raccolta': r = viewUntagged(); break;
     case 'grafo': r = viewGraph(); break;
     case 'altro': r = viewMore(); break;
     default: r = viewHome('tutto');
   }
   cleanup = typeof r === 'function' ? r : null;
   // le liste si aggiornano da sole quando arrivano nuove foto o note
-  if ([undefined, 'foto', 'note', 'tag'].includes(parts[0])) {
+  // dopo "Nuova raccolta": si scelgono le foto da mettere dentro
+  if (pendingNewTag && parts[0] === 'foto') {
+    sel.ctx = { newTag: pendingNewTag };
+    pendingNewTag = null;
+    startSelect();
+  }
+  if ([undefined, 'foto', 'note', 'tag', 'raccolte', 'senza-raccolta'].includes(parts[0])) {
     let t;
     const off = store.onChange(() => {
       clearTimeout(t);
@@ -690,7 +1033,10 @@ async function route() {
 function rerender(parts) {
   view.innerHTML = '';
   if (parts[0] === 'tag') viewTag(parts[1]);
+  else if (parts[0] === 'raccolte') viewCollections();
+  else if (parts[0] === 'senza-raccolta') viewUntagged();
   else viewHome(parts[0] === 'foto' ? 'foto' : parts[0] === 'note' ? 'note' : 'tutto');
+  if (sel.on) selBar();
 }
 
 // ---------- avvio ----------
@@ -700,7 +1046,11 @@ async function handleShared() {
   let created = [];
   for (const e of inbox) created = created.concat(await io.importShared(e));
   history.replaceState(null, '', location.pathname);
+  const photos = created.filter(c => c.type === 'photo' && !store.allTags(c).length);
+  let where = null;
+  if (photos.length) { route(); where = await fileNewPhotos(photos); }
   if (created.length === 1) location.hash = `#/i/${created[0].id}`;
+  else if (where) location.hash = '#/tag/' + encodeURIComponent(where);
   else { toast(`${created.length} elementi aggiunti`); location.hash = '#/'; }
 }
 

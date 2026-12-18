@@ -193,6 +193,23 @@ function weakMatches(all, exclude) {
     .map(([id]) => id);
 }
 
+// Elementi vicini alla "media" di un gruppo (per suggerire foto da aggiungere a una raccolta).
+export function nearestToCentroid(kind, ids, exclude, k = 12) {
+  const vs = ids.map(id => vecs[kind].get(id)?.v).filter(Boolean);
+  if (!vs.length) return [];
+  const c = new Float32Array(vs[0].length);
+  for (const v of vs) for (let i = 0; i < c.length; i++) c[i] += v[i];
+  let n = 0; for (const x of c) n += x * x; n = Math.sqrt(n) || 1;
+  for (let i = 0; i < c.length; i++) c[i] /= n;
+  const all = [];
+  for (const [id, e] of vecs[kind]) if (!exclude.has(id) && items.has(id)) all.push([id, dot(c, e.v)]);
+  if (!all.length) return [];
+  all.sort((a, b) => b[1] - a[1]);
+  const mean = all.reduce((a, [, s]) => a + s, 0) / all.length;
+  const std = Math.sqrt(all.reduce((a, [, s]) => a + (s - mean) ** 2, 0) / all.length) || 1e-6;
+  return all.filter(([, s]) => all.length < 10 ? s >= 0.6 : (s - mean) / std >= 1.2).slice(0, k).map(([id]) => id);
+}
+
 // Per controllare a mano le soglie dalla console: punteggi grezzi di una query.
 export function debugScores(qv, n = 10) {
   const out = {};

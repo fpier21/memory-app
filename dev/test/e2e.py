@@ -75,6 +75,8 @@ async def main():
                 await page.click('.sheet button[data-v=gallery]')
             fc = await fc_info.value
             await fc.set_files([f'{FIX}/tramonto.jpg', f'{FIX}/scontrino.jpg'])
+            await page.wait_for_selector('.sheet [data-v=__pending]', timeout=20000)
+            await page.click('.sheet [data-v=__pending]')
             await page.wait_for_function("document.querySelectorAll('.card.photo').length===2", timeout=20000)
             check(True, 'due foto aggiunte e mostrate')
             ph = await page.evaluate("(async()=>{const m=await import('./js/store.js');const p=[...m.items.values()].find(i=>i.name==='tramonto.jpg');return {takenAt:p.takenAt,gps:p.gps,camera:p.camera,w:p.width,thumb:!!p.thumbKey}})()")
@@ -168,6 +170,8 @@ async def main():
               const fd=new FormData(); fd.append('media', new File([img],'condivisa.png',{type:'image/png'}));
               const res=await fetch('./share-target',{method:'POST',body:fd,redirect:'manual'}); return res.status})()""")
             await page.goto(BASE + '?shared=1')
+            await page.wait_for_selector('.sheet [data-v=__pending]', timeout=15000)
+            await page.click('.sheet [data-v=__pending]')
             await page.wait_for_selector('.detail.is-photo')
             check(await page.input_value('.ttl') == 'condivisa', 'condivisione di immagine → foto')
 

@@ -243,3 +243,63 @@ progress { width: 100%; height: 8px; accent-color: var(--accent); }
 .why .w-immagine { color: var(--accent2); }
 
 .weak-h { margin: 18px 4px 10px; font-size: .78rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; }
+
+/* selezione multipla */
+.card.selected { outline: 3px solid var(--accent); outline-offset: -3px; }
+.card.selected::after { content: '✓'; position: absolute; top: 8px; right: 8px; width: 24px; height: 24px; border-radius: 50%;
+  background: var(--accent); color: #fff; font-size: .8rem; display: grid; place-items: center; font-weight: 700; }
+body.selecting .card:not(.selected) { opacity: .82; }
+body.selecting nav.bottom { visibility: hidden; }
+#selbar {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; display: flex; gap: 6px; align-items: center; flex-wrap: wrap;
+  padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); background: var(--paper); border-top: 1px solid var(--line);
+  box-shadow: 0 -4px 14px rgba(0,0,0,.08);
+}
+#selbar .n { flex: 1; font-size: .9rem; min-width: 100px; }
+#selbar button { border: 1px solid var(--line); background: var(--bg); border-radius: 999px; padding: 8px 12px; font-size: .85rem; }
+#selbar button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+#selbar button.danger { color: var(--danger); }
+#selbar button:disabled { opacity: .45; }
+#selbar .x { width: 36px; height: 36px; padding: 0; }
+.chips .act { background: transparent; border: 1px solid var(--line); }
+
+/* tag nella scheda */
+.tagwrap { padding: 0 14px 4px; }
+.tagrow { display: flex; flex-wrap: wrap; gap: 6px; }
+.tchip { display: inline-flex; align-items: center; background: color-mix(in srgb, var(--accent2) 14%, transparent); border-radius: 999px; overflow: hidden; }
+.tchip a { color: var(--accent2); text-decoration: none; padding: 4px 4px 4px 11px; font-size: .85rem; }
+.tchip button { border: 0; background: none; color: var(--accent2); padding: 4px 10px 4px 4px; font-size: 1rem; line-height: 1; }
+.tadd { border: 1px dashed var(--line); background: none; border-radius: 999px; padding: 4px 11px; font-size: .85rem; color: var(--muted); }
+
+/* scelta raccolta */
+.taglist { display: flex; flex-direction: column; gap: 6px; max-height: 45vh; overflow: auto; }
+.taglist button { display: flex; justify-content: space-between; align-items: center; }
+.taglist small { color: var(--muted); }
+
+/* raccolte */
+.albums { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+.album { text-decoration: none; color: var(--ink); display: flex; flex-direction: column; gap: 2px; }
+.album .cover { aspect-ratio: 1; border-radius: 14px; overflow: hidden; background: var(--chip); box-shadow: var(--shadow); display: grid; place-items: center; margin-bottom: 6px; }
+.album .cover img { width: 100%; height: 100%; object-fit: cover; }
+.album .noteicon { font-size: 2.2rem; color: var(--muted); }
+.album b { font-family: var(--serif); font-size: 1rem; }
+.album small { color: var(--muted); font-size: .78rem; }
+.album.untagged .cover { opacity: .75; outline: 2px dashed var(--line); outline-offset: -6px; }
+
+/* suggerimenti per una raccolta */
+.suggest-box { margin-top: 18px; padding: 14px; background: var(--paper); border-radius: 16px; box-shadow: var(--shadow); }
+.suggest-box h4 { margin: 0 0 10px; font-size: .78rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.mini .m.sug { display: flex; flex-direction: column; }
+.mini .m.sug button { border: 0; background: var(--chip); padding: 6px; font-size: .8rem; color: var(--accent); }
+
+.sheet button.big small { display: block; font-size: .75rem; color: var(--muted); margin-top: 2px; }
+.sheet button.primary.big small { color: rgba(255,255,255,.8); }
+.chosen { display: flex; flex-wrap: wrap; gap: 6px; }
+.chosen:empty { display: none; }
+.sheet button.primary:disabled { opacity: .45; }
+.pending-banner { display: block; margin: 0 4px 12px; padding: 11px 14px; border-radius: 12px; text-decoration: none;
+  background: color-mix(in srgb, #d5a021 18%, var(--paper)); color: var(--ink); font-size: .9rem; }
+.pending-hint { margin: 0 4px 12px; font-size: .88rem; color: var(--muted); }
+.album.pending .cover { outline: 3px solid #d5a021; outline-offset: -3px; }
+.tchip.pend { background: color-mix(in srgb, #d5a021 22%, transparent); }
+.tchip.pend a, .tchip.pend button { color: #8a6510; }

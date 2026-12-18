@@ -16,6 +16,8 @@ async def main():
         async with page.expect_file_chooser() as fc:
             await page.click('#add'); await page.click('.sheet button[data-v=gallery]')
         await (await fc.value).set_files({'name':'1000154102.jpg','mimeType':'image/jpeg','buffer':open('/tmp/1000154102.jpg','rb').read()})
+        await page.wait_for_selector('.sheet [data-v=__pending]', timeout=60000)
+        await page.click('.sheet [data-v=__pending]')
         await page.wait_for_selector('.detail.is-photo', timeout=60000)
         await page.wait_for_function("document.querySelector('#heroimg')?.naturalWidth>0", timeout=30000)
         t = await page.input_value('.ttl')
