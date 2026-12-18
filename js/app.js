@@ -532,7 +532,11 @@ function viewMore() {
         (r.other ? ` ${r.other} allegati non immagine (es. audio) saltati.` : '') + (r.errors ? ` ${r.errors} errori.` : '');
       if (!r.notes && !r.skipped) {
         const d = r.diag;
-        out.innerHTML += `<br>Non ho trovato note di Keep in questo file. Serve lo zip di Takeout così com'è (non estratto).
+        const onlyIndex = d.entries > 0 && d.sample.every(x => /archive_browser\.html$/i.test(x)) && d.entries <= 2;
+        out.innerHTML += onlyIndex
+          ? `<br><b>Questo zip contiene solo l'indice di Takeout, senza note.</b> Succede se Keep non era selezionato nell'esportazione, oppure se l'esportazione è divisa in più zip (…-001.zip, …-002.zip): scaricali tutti e selezionali insieme qui.`
+          : `<br>Non ho trovato note di Keep in questo file. Serve lo zip di Takeout così com'è (non estratto).`;
+        out.innerHTML += `
           <details class="diag" open><summary>Dettagli per capire il problema</summary><pre>${esc([
             'File: ' + d.files.join('; '),
             `Contenuto: ${d.entries} file (${d.json} .json, ${d.html} .html, ${d.images} immagini)`,
