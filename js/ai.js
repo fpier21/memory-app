@@ -2,6 +2,7 @@
 import { items, getBlob, onChange, makeThumb } from './store.js';
 import * as search from './search.js';
 import * as db from './db.js';
+import { toEnglish } from './dict-it-en.js';
 
 let worker = null;
 let seq = 0;
@@ -165,7 +166,10 @@ export async function queryVectors(text) {
   if (!state.enabled) return {};
   await warmup();
   if (!state.queryReady) return {};
-  try { return await call('query', { text, txt: true, img: true }); } catch (e) { console.warn('ricerca per significato non riuscita:', e.message); return {}; }
+  // per le foto: italiano + traduzione col dizionario (il modello delle immagini capisce meglio l'inglese)
+  const en = toEnglish(text);
+  const imgTexts = en && en !== text.toLowerCase() ? [text, en] : [text];
+  try { return await call('query', { text, imgTexts, txt: true, img: true }); } catch (e) { console.warn('ricerca per significato non riuscita:', e.message); return {}; }
 }
 
 // ---------- indicizzazione ----------

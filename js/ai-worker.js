@@ -98,12 +98,21 @@ async function embedTxt(text, kind) {
   return Float32Array.from(out.data);
 }
 
-async function embedSigText(text) {
+// Accetta una frase o più varianti (es. italiano + traduzione inglese): in quel caso
+// fa la media dei vettori, che si è dimostrata più robusta di ciascuna variante da sola.
+async function embedSigText(texts) {
   const { tokenizer, textModel } = await loadSigText();
+  const list = (Array.isArray(texts) ? texts : [texts]).filter(Boolean).map(t => t.toLowerCase());
   // SigLIP 2 è addestrato su testo minuscolo, lunghezza fissa 64 token
-  const inputs = tokenizer([text.toLowerCase()], { padding: 'max_length', max_length: 64, truncation: true });
+  const inputs = tokenizer(list, { padding: 'max_length', max_length: 64, truncation: true });
   const { pooler_output } = await textModel(inputs);
-  return l2(pooler_output.data);
+  const dim = pooler_output.dims.at(-1);
+  const sum = new Float32Array(dim);
+  for (let r = 0; r < list.length; r++) {
+    const v = l2(pooler_output.data.subarray(r * dim, (r + 1) * dim));
+    for (let i = 0; i < dim; i++) sum[i] += v[i];
+  }
+  return l2(sum);
 }
 
 async function embedImage(blob) {
@@ -144,7 +153,7 @@ onmessage = async (ev) => {
       case 'query': {
         const [t, i] = await Promise.all([
           ev.data.txt ? embedTxt(ev.data.text, 'query') : null,
-          ev.data.img ? embedSigText(ev.data.text) : null,
+          ev.data.img ? embedSigText(ev.data.imgTexts || ev.data.text) : null,
         ]);
         result = { txt: t, img: i };
         break;
